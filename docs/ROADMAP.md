@@ -19,10 +19,13 @@ Exit: all of the above work on one Windows 11 machine with the **Android 10** te
 ## Phase 1 — Windows 11 (MVP)
 
 ### M1 — Scaffold
-- [ ] Cargo workspace (`crates/*`, `app/src-tauri`) + Tauri v2 + Svelte UI builds.
-- [ ] `android/` Gradle project builds a debug APK; the desktop build bundles it.
-- [ ] `scripts/fetch-third-party` downloads the pinned `adb` and verifies its SHA-256.
-- [ ] CI: fmt, clippy, tests on Windows (and Linux for platform-agnostic crates); Android unit tests + lint.
+- [x] Cargo workspace (`crates/*`, `app/src-tauri`) + Tauri v2 + Svelte UI builds.
+- [x] `android/` Gradle project builds a debug APK; the desktop build bundles it.
+- [x] `scripts/fetch-third-party` downloads the pinned `adb` (platform-tools 37.0.4) and verifies its SHA-256.
+- [x] CI: fmt, clippy, tests on Windows (and Linux for platform-agnostic crates); Android unit tests + lint.
+- [x] Beyond the scaffold: `crates/core` holds the state machine (unit-tested), the session worker with reconnect backoff, and the tray and window that render it.
+
+M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect` goes Connecting → Connected in ~2 s, and apps get live video at 30 fps. When the companion app is killed, the state goes Reconnecting → Connected in ~2 s. The NSIS installer is 6 MB with the APK and adb inside; the camera DLL isn't included yet (M4).
 
 ### M2 — Devices
 - [ ] Real-time USB device list (plug/unplug, unauthorized, offline).

@@ -17,7 +17,7 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 | Phone app or desktop↔phone protocol | `docs/platforms/android.md`        |
 | Why something is the way it is  | `docs/decisions/` (ADRs)               |
 
-## Repo map (target layout)
+## Repo map
 - `app/` — Tauri app: tray, window, UI (`app/ui`), Rust shell (`app/src-tauri`)
 - `crates/core` — connection state machine + session orchestration (no OS code)
 - `crates/adb` — talk to adb: track devices, mDNS, pair, Wi-Fi mode (tcpip), install, forward
@@ -25,6 +25,8 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 - `crates/vcam` — `VirtualCamera` trait + per-OS backends
 - `android/` — Kotlin companion app (Camera2 → MediaCodec → local socket), `minSdk 29`
 - `native/windows-vcam` — C++ Media Foundation media source DLL
+- `crates/cli` — developer CLI (`stream`, `webcam`, `wifi`, `vcam`, `vcam-probe`)
+- `scripts/` — `fetch-third-party` (pinned adb), `dev-register-vcam.ps1`
 - `third_party/` — pinned `adb` (fetched by script, not committed)
 
 ## Rules
@@ -36,8 +38,9 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 6. Never commit secrets: keystores, `local.properties`, `.env`.
 7. No video to disk except in user-started Recording mode. The release must be self-contained, with no extra installs (ADR 0008).
 8. Behavior or architecture change → update the matching doc in the same change. Significant choice → add an ADR.
-9. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`).
+9. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`, `npm run check` for `app/`).
+10. The repo is public: no personal data (emails, device serials, phone models, local paths) in code, docs or commits.
 
 ## Status
-Phase 0. Done: S1 (phone → PC stream), S2/S3 (Windows virtual camera fed via shared memory).
-In repo: `android/`, `crates/{adb,stream,vcam,cli}`, `native/windows-vcam`. Next: S4, then M1 (scaffold). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.
+Phase 0 done except the S4 live test. M1 done: tray app with status, connect/reconnect, and the phone as a Windows webcam.
+Next: M2 (device tracking, Wi-Fi mode in the UI), then M3 (rotation, Android 12/14 checks). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.

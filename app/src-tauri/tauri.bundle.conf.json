@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../android/app/build/outputs/apk/debug/app-debug.apk": "companion/phonecam-companion.apk",
+      "../../third_party/adb/": "adb/"
+    }
+  }
+}

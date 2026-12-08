@@ -1,0 +1,241 @@
+//! PhoneCam Bridge desktop app: tray icon + one window. It only *renders* the status owned by
+//! `phonecam-core` (AGENTS rule 2); every action is forwarded to the core `Controller`.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use phonecam_adb::Adb;
+use phonecam_core::{ConnectionState, Controller, CoreConfig, DeviceInfo, Status, StreamSettings};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
+
+const TRAY_ID: &str = "main";
+
+struct AppState {
+    core: Arc<Controller>,
+}
+
+#[tauri::command]
+fn get_status(state: State<'_, AppState>) -> Status {
+    state.core.status()
+}
+
+#[tauri::command]
+async fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, String> {
+    state.core.devices().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn connect(state: State<'_, AppState>, serial: String, settings: StreamSettings) {
+    state.core.connect(&serial, settings);
+}
+
+#[tauri::command]
+fn disconnect(state: State<'_, AppState>) {
+    state.core.disconnect();
+}
+
+#[tauri::command]
+fn dismiss(state: State<'_, AppState>) {
+    state.core.dismiss();
+}
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .with_target(false)
+        .init();
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_window(app);
+        }))
+        .invoke_handler(tauri::generate_handler![
+            get_status,
+            list_devices,
+            connect,
+            disconnect,
+            dismiss
+        ])
+        .setup(|app| {
+            let core = Arc::new(build_controller(app.handle()));
+            let menu = TrayMenu::new(app.handle())?;
+            TrayIconBuilder::with_id(TRAY_ID)
+                .icon(state_icon(ConnectionState::NotConnected))
+                .tooltip("PhoneCam Bridge: Not connected")
+                .menu(&menu.menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_window(app),
+                    "disconnect" => app.state::<AppState>().core.disconnect(),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            let handle = app.handle().clone();
+            core.subscribe(move |status| {
+                menu.render(status);
+                if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+                    let _ = tray.set_icon(Some(state_icon(status.state)));
+                    let _ = tray
+                        .set_tooltip(Some(format!("PhoneCam Bridge: {}", status.state.label())));
+                }
+                let _ = handle.emit("status", status);
+            });
+            // `--connect`: connect to the only ready phone at launch (used by autostart and tests).
+            if std::env::args().any(|a| a == "--connect") {
+                let core = Arc::clone(&core);
+                std::thread::spawn(move || {
+                    let ready: Vec<_> = core
+                        .devices()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|d| d.state == "ready")
+                        .collect();
+                    match ready.as_slice() {
+                        [one] => core.connect(&one.serial, StreamSettings::default()),
+                        _ => tracing::warn!(
+                            count = ready.len(),
+                            "--connect needs exactly one ready phone"
+                        ),
+                    }
+                });
+            }
+            app.manage(AppState { core });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window only hides it; the camera keeps running. Quit is in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("failed to start PhoneCam Bridge");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            // Stop the phone camera and remove the virtual camera before the process ends.
+            if let Some(state) = app.try_state::<AppState>() {
+                state.core.shutdown();
+            }
+        }
+    });
+}
+
+fn build_controller(app: &AppHandle) -> Controller {
+    let resources = app.path().resource_dir().ok();
+    let bundled = |rel: &str| {
+        resources
+            .as_ref()
+            .map(|d| d.join(rel))
+            .filter(|p| p.is_file())
+    };
+
+    let adb_name = if cfg!(windows) {
+        "adb/adb.exe"
+    } else {
+        "adb/adb"
+    };
+    let adb = bundled(adb_name).map_or_else(Adb::new, Adb::with_path);
+    let apk = bundled("companion/phonecam-companion.apk").or_else(|| {
+        // Development build: use the APK Gradle produced.
+        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../android/app/build/outputs/apk/debug/app-debug.apk");
+        dev.is_file().then_some(dev)
+    });
+    if apk.is_none() {
+        tracing::warn!("no companion APK found; phones that lack the app can't be connected");
+    }
+
+    let camera = phonecam_vcam::start_virtual_camera().map_err(|e| e.to_string());
+    if let Err(e) = &camera {
+        tracing::error!(error = %e, "virtual camera unavailable");
+    }
+    Controller::new(CoreConfig { adb, apk }, camera)
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+struct TrayMenu {
+    menu: Menu<Wry>,
+    status: MenuItem<Wry>,
+    disconnect: MenuItem<Wry>,
+}
+
+impl TrayMenu {
+    fn new(app: &AppHandle) -> tauri::Result<Self> {
+        let status = MenuItem::with_id(app, "status", "Not connected", false, None::<&str>)?;
+        let disconnect = MenuItem::with_id(app, "disconnect", "Disconnect", false, None::<&str>)?;
+        let menu = Menu::with_items(
+            app,
+            &[
+                &status,
+                &PredefinedMenuItem::separator(app)?,
+                &MenuItem::with_id(app, "show", "Open PhoneCam Bridge", true, None::<&str>)?,
+                &disconnect,
+                &PredefinedMenuItem::separator(app)?,
+                &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
+            ],
+        )?;
+        Ok(Self {
+            menu,
+            status,
+            disconnect,
+        })
+    }
+
+    fn render(&self, status: &Status) {
+        let _ = self.status.set_text(status.state.label());
+        let _ = self
+            .disconnect
+            .set_enabled(!phonecam_core::can_connect(status.state));
+    }
+}
+
+/// A filled circle in the state's color (ARCHITECTURE §5), drawn at runtime: no image files.
+fn state_icon(state: ConnectionState) -> Image<'static> {
+    let (r, g, b) = match state {
+        ConnectionState::NotConnected => (0x8a, 0x8f, 0x98),
+        ConnectionState::Pairing => (0x3b, 0x82, 0xf6),
+        ConnectionState::Connecting | ConnectionState::Reconnecting => (0xea, 0xb3, 0x08),
+        ConnectionState::Connected => (0x22, 0xc5, 0x5e),
+        ConnectionState::Disconnected => (0xf9, 0x73, 0x16),
+        ConnectionState::Error => (0xef, 0x44, 0x44),
+    };
+    const SIZE: u32 = 32;
+    let c = (SIZE as f32 - 1.0) / 2.0;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
+            // 1px anti-aliased edge; radius leaves a small margin like system icons.
+            let alpha = (13.5 - d).clamp(0.0, 1.0);
+            rgba.extend_from_slice(&[r, g, b, (alpha * 255.0) as u8]);
+        }
+    }
+    Image::new_owned(rgba, SIZE, SIZE)
+}

@@ -104,12 +104,13 @@ trait VirtualCamera {
 ## 4. Data flow and threads
 ```
 [adb socket reader] ──packets──▶ [decoder] ──NV12──▶ [vcam writer] ──shm──▶ OS camera
-      (tokio task)        │    (dedicated thread)     (dedicated thread)
+      └──────────── one session worker thread (crates/core) ────────────┘
+                          │
                           └──(only while Recording)──▶ [recorder: H.264 → .mp4, no re-encode]
 ```
 - **Memory only by default.** Nothing in the streaming path touches the disk. The recorder is the only disk writer, and it exists only while the user is recording.
-- Async (tokio) for I/O and control; dedicated threads for decode and frame copy.
-- Bounded channels of size 1–2 everywhere: **drop frames, never build latency.**
+- Today one worker thread reads, decodes and publishes. Decoding keeps up at 30 fps, and the shared memory always holds only the newest frame, so latency can't build up. Split it into threads with bounded channels of size 1–2 (**drop frames, never build latency**) if profiling asks for it.
+- `disconnect` closes the session socket from the UI thread, so the worker never blocks shutdown.
 - Formats: H.264 on the wire → NV12 internally (the native format for Media Foundation and VideoToolbox). Linux may convert to YUYV for v4l2loopback.
 
 ## 5. Connection states (single source of truth)

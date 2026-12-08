@@ -143,6 +143,19 @@ impl WindowsVirtualCamera {
     }
 }
 
+// The camera object lives in the multithreaded apartment and the mapping is plain memory, so
+// the owner may move it to another thread (it is used from one thread at a time).
+unsafe impl Send for WindowsVirtualCamera {}
+
+impl crate::VirtualCamera for WindowsVirtualCamera {
+    fn consumer(&mut self) -> Option<ConsumerState> {
+        WindowsVirtualCamera::consumer(self)
+    }
+    fn push_frame(&mut self, frame: &Nv12Frame) -> std::result::Result<bool, crate::BoxError> {
+        Ok(WindowsVirtualCamera::push_frame(self, frame)?)
+    }
+}
+
 impl Drop for WindowsVirtualCamera {
     fn drop(&mut self) {
         self.mapping = None;

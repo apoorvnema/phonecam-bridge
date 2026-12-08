@@ -1,6 +1,6 @@
 # Development
 
-> **Works today:** the companion app (`android/`), the Rust crates `adb`, `stream` and `vcam`, the Windows camera DLL (`native/windows-vcam`), and the dev CLI (`crates/cli`). The Tauri app and `core` are still planned (Roadmap M1+).
+> **Works today:** the tray app (`app/`) on Windows, `crates/{core,adb,stream,vcam}`, the companion app (`android/`), the Windows camera DLL (`native/windows-vcam`), and the dev CLI (`crates/cli`).
 
 ## Try it now (Phase 0)
 ```sh
@@ -40,33 +40,37 @@ These are for **developers only**. End users install just the release, which bun
 | Tool | Why |
 |---|---|
 | Rust (stable, via rustup) | App and crates |
-| Node.js LTS + pnpm | UI (Svelte) build |
+| Node.js LTS (npm) | UI (Svelte) build and the Tauri CLI (installed by `npm ci`) |
 | Tauri v2 prerequisites | WebView2 (Windows), webkit2gtk (Linux) |
 | Visual Studio 2022 Build Tools ("Desktop development with C++") + Windows SDK | MSVC linker for Rust; C++ camera DLL; Media Foundation headers. Install: `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
 | FFmpeg dev libraries (Linux only) | H.264 decoding on Linux. Windows and macOS use built-in OS codecs. |
 | JDK 17 + Android SDK (`ANDROID_HOME` set; platform 35) | Companion app (`android/`). Gradle comes from the wrapper. |
 | An Android 10+ phone with Developer options enabled | Testing (the reference device is Android 10) |
 
-## Full app (planned, M1+)
-```sh
-scripts/fetch-third-party      # downloads pinned adb into third_party/
-(cd android && ./gradlew assembleDebug)   # companion APK, bundled by the desktop build
-pnpm install --dir app/ui
-cargo build
-cargo tauri dev                # run the app with hot reload
-```
-On Windows, register the camera DLL once from an **admin** terminal:
+## The app (Tauri)
 ```powershell
-regsvr32 native\windows-vcam\build\Release\phonecam_bridge_vcam.dll
+scripts/fetch-third-party.ps1               # pinned adb -> third_party/adb (Linux/macOS: .sh)
+cd android; ./gradlew assembleDebug; cd ..  # companion APK, bundled by the desktop build
+scripts/dev-register-vcam.ps1               # Windows camera DLL (once per DLL change, UAC)
+cd app
+npm ci
+npm run tauri dev                           # run the app with hot reload
+npm run tauri dev -- -- --connect           # ...and connect to the only plugged-in phone
+npm run bundle                              # installer: target/release/bundle/nsis/*-setup.exe
 ```
+- The UI lives in `app/ui` (Svelte 5 + TypeScript, built by Vite into `app/dist`). The Rust side is `app/src-tauri`.
+- `app/src-tauri` is a workspace member but not a *default* member: it needs `app/dist` to exist. Plain `cargo build/test/clippy` skip it; use `cargo clippy --workspace` after `npm run build`.
+- `npm run bundle` adds the companion APK and `third_party/adb` as resources (`tauri.bundle.conf.json`), so both must exist first. Dev builds find the APK in `android/app/build/…` instead.
+- The installer doesn't install the camera DLL yet; that's M4/M7. Use `scripts/dev-register-vcam.ps1` for now.
 
 ## Tests and checks
 ```sh
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
-cargo test --workspace
+cargo test
+(cd app && npm run check && npm run build) && cargo clippy --workspace --all-targets -- -D warnings
 ```
-Android: `cd android && ./gradlew testDebugUnitTest lint`.
+Android: `cd android && ./gradlew test lint`. CI (`.github/workflows/ci.yml`) runs all of these, plus the camera DLL build.
 Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded stream fixtures.
 
 ## Conventions
@@ -74,8 +78,8 @@ Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded
 - **Errors:** `thiserror` in libraries, `anyhow` only in the app binary. User-facing messages are written in `core`, not in the UI.
 - **Logging:** `tracing`. Use `info` for state changes, `debug` for protocol detail, and never log frame data. Rotate logs, capped at 5 MB.
 - **Disk:** only the `Recorder` may write video. Streaming code and spikes must never write video files.
-- **Async:** tokio for I/O; CPU-heavy work (decode, copy) on dedicated threads.
-- **Versions:** third-party versions and hashes live in `third_party/versions.toml`, the single place to bump them.
+- **Threads:** the session runs on one dedicated worker thread (blocking I/O, decode, copy). Add async only when a feature needs it.
+- **Versions:** the pinned adb version and SHA-256 values live in `scripts/fetch-third-party.{ps1,sh}`. Bump them together, and cross-check against the SHA-1 in Google's `repository2-3.xml`.
 - **Desktop ↔ phone protocol:** defined in `docs/platforms/android.md`. Change both sides in the same PR and bump `PROTOCOL_VERSION`.
 - **Secrets:** never commit keystores (`*.jks`, `*.keystore`), `local.properties` or `.env` files. `.gitignore` covers them.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:` …). Keep them small.

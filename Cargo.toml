@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/adb", "crates/stream", "crates/vcam", "crates/cli"]
+members = ["crates/adb", "crates/stream", "crates/vcam", "crates/core", "crates/cli", "app/src-tauri"]
+# The Tauri app needs the built UI (`npm run build` in app/); plain `cargo build/test` skip it.
+default-members = ["crates/adb", "crates/stream", "crates/vcam", "crates/core", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +14,7 @@ repository = "https://github.com/apoorvnema/phonecam-bridge"
 phonecam-adb = { path = "crates/adb" }
 phonecam-stream = { path = "crates/stream" }
 phonecam-vcam = { path = "crates/vcam" }
+phonecam-core = { path = "crates/core" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

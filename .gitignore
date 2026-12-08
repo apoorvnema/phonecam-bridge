@@ -32,3 +32,5 @@ android/captures/
 *.keystore
 keystore.properties
 android/.kotlin/
+# Tauri generated schemas
+app/src-tauri/gen/

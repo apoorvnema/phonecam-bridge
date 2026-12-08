@@ -9,7 +9,7 @@ Use your Android phone as a webcam on your computer — over a USB cable or Wi-F
 - **One installer, nothing else to install.** adb and everything else ships inside the release.
 - **No disk usage while streaming.** Video is saved only when you press **Record**.
 
-> **Status:** planning. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status:** early development. On Windows 11 the tray app already turns an Android 10+ phone (USB) into a webcam. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## How it works (one paragraph)
 The app finds your phone over USB or on your Wi-Fi network using adb. When you click **Connect**, it installs (first time only) and starts a small companion app on the phone. The companion app streams the phone camera as compressed video through adb. The app decodes the video and hands the frames to a **virtual camera** that the operating system registers through its own official API. Other apps then see that camera as an ordinary webcam.
