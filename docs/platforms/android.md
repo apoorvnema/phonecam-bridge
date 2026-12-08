@@ -1,0 +1,80 @@
+# Android companion app
+
+**Supports:** Android 10 (API 29) → latest. `minSdk 29`, `targetSdk` = latest stable.
+**Lives in:** `android/` (Kotlin, Gradle). Package id: `io.github.apoorvnema.phonecambridge`.
+**Why it exists:** [ADR 0006](../decisions/0006-companion-android-app.md). Before Android 12, a process started from the adb shell can't open the camera, so a real app has to do it.
+
+## What the user sees
+Nothing to set up by hand. The desktop app installs, updates and starts the companion over adb.
+While streaming, the phone shows a **"PhoneCam Bridge is using the camera"** notification with a **Stop** button. Android requires this, and it's also good for privacy.
+The app has no launcher UI beyond a small "connect from your PC" info screen.
+
+## Connect sequence (desktop side, `crates/stream`)
+```mermaid
+sequenceDiagram
+    participant D as Desktop app
+    participant A as adb
+    participant P as Companion app
+
+    D->>A: pm list packages --show-versioncode io.github.apoorvnema.phonecambridge
+    alt missing or older than bundled APK
+        D->>A: install -r -g phonecam-bridge.apk   (-g grants CAMERA)
+    end
+    D->>A: shell am start -n .../.StartActivity   (starts the camera foreground service)
+    D->>A: forward tcp:<free port> localabstract:phonecam_bridge
+    D->>P: Hello { protocol: 1 }
+    P-->>D: HelloAck { protocol: 1, app_version, cameras[] }
+    D->>P: StartVideo { camera_id, 1280x720, 30 fps, 6 Mbps }
+    P-->>D: StreamInfo { width, height, rotation } then Video packets…
+    D->>P: StopVideo  (on Disconnect: the service stops and releases the camera)
+```
+
+## Inside the app
+| Part | Job |
+|---|---|
+| `StartActivity` | Transparent and closes instantly. Starts `CameraService` from the foreground, which Android 11+ requires for camera access. |
+| `CameraService` | Foreground service, `foregroundServiceType="camera"`. Owns the socket and the camera session. |
+| Camera | **Camera2** API → encoder input `Surface`. CameraX is avoided because it needs a lifecycle owner and adds weight. |
+| Encoder | `MediaCodec` H.264 (Baseline/Main), hardware, low-latency hints where supported, keyframe every 2 s |
+| Socket | `LocalServerSocket("phonecam_bridge")` (abstract namespace). Reached through `adb forward` over USB **and** adb-over-Wi-Fi. |
+
+The app never opens a network port itself. All traffic goes through adb.
+
+## Wire protocol v1
+Every message: `[type: u8][length: u32 BE][payload]`.
+
+| type | Direction | Payload |
+|---|---|---|
+| `0x01` Control | both | UTF-8 JSON, e.g. `{"t":"Hello","protocol":1}` |
+| `0x02` Video | phone → PC | `[flags: u8][pts_us: u64 BE][H.264 Annex-B bytes]` — flags bit0 = codec config (SPS/PPS), bit1 = keyframe |
+
+Control messages:
+| Message | Direction | Fields |
+|---|---|---|
+| `Hello` | PC → phone | `protocol`, `desktop_version` |
+| `HelloAck` | phone → PC | `protocol`, `app_version`, `cameras: [{id, facing, sizes[], fps[]}]` |
+| `StartVideo` | PC → phone | `camera_id`, `width`, `height`, `fps`, `bitrate` |
+| `StreamInfo` | phone → PC | actual `width`, `height`, `rotation` (0/90/180/270) |
+| `SwitchCamera` | PC → phone | `camera_id` (no reconnect needed) |
+| `StopVideo` | PC → phone | — |
+| `Error` | phone → PC | `code` (`camera_busy`, `camera_denied`, `encoder_failed`…), `message` |
+
+Rules:
+- **`protocol` mismatch** → the desktop reinstalls its bundled APK and retries once.
+- Any protocol change: bump `PROTOCOL_VERSION` in both `android/` and `crates/stream`, and update this table.
+- The desktop rotates frames by `rotation` during NV12 conversion. The webcam output is always upright landscape.
+
+## Version gotchas (Android 10 → latest)
+| Version | Gotcha | Handling |
+|---|---|---|
+| 10 | No Wireless debugging | Wi-Fi uses `adb tcpip` set up over USB ([ADR 0007](../decisions/0007-wifi-on-android-10.md)) |
+| 11+ | Camera in a foreground service needs the service **started while the app is in the foreground** | Start it via `StartActivity` |
+| 13+ | Notification permission (`POST_NOTIFICATIONS`) | Granted by `install -g`. A missing notification doesn't block the service. |
+| 14+ | `FOREGROUND_SERVICE_CAMERA` permission is required; stricter background-start rules | Declare it; always start through `StartActivity` |
+| Locked phone | Starting an activity behind the lock screen may not count as "foreground" | **Spike S1b**: test locked vs unlocked on 10/12/14. Fallback: ask the user to unlock. |
+| Xiaomi / Oppo / Vivo | `adb install` is blocked unless "Install via USB" is on; Play Protect may ask to scan | Detect `INSTALL_FAILED_USER_RESTRICTED` and show how to enable it |
+| Aggressive OEM battery savers | They may kill the service | Ask the user to exempt the app from battery optimization (link to settings) |
+
+## Release signing
+- Release APKs are signed with a keystore that is **never committed**. It lives outside the repo or in CI secrets.
+- The desktop installer bundles the signed APK. `versionCode` must increase with each desktop release that changes the app.

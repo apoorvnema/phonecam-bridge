@@ -1,6 +1,6 @@
 # 0005 — Discover devices via adb track-devices + mDNS
 
-- **Status:** Accepted
+- **Status:** Accepted. Extended by [0007](0007-wifi-on-android-10.md) for Android 10, which has no Wireless debugging.
 - **Date:** 2026-12-08
 
 ## Context

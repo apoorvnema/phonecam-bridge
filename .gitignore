@@ -21,3 +21,13 @@ Thumbs.db
 .idea/
 .claude/settings.local.json
 spikes/**/out.*
+# Android
+android/**/build/
+android/.gradle/
+android/local.properties
+android/captures/
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties

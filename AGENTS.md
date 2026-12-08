@@ -4,8 +4,8 @@ Guide for AI agents (and humans) working in this repo. Keep this file short; det
 
 ## What this is
 A desktop tray app that turns an Android phone into a **system webcam** over **adb (USB or Wi-Fi)**.
-No phone app install (we push `scrcpy-server`), no third-party kernel driver on the PC.
-Platform order: **Windows 11 → Linux → macOS**.
+Phone: **Android 10 → latest** (mandatory). A small companion app is auto-installed over adb, so there's no manual phone setup.
+PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → macOS**.
 
 ## Read before changing things
 | If you are touching…            | Read                                   |
@@ -14,24 +14,28 @@ Platform order: **Windows 11 → Linux → macOS**.
 | Scope / what to build next      | `docs/PRODUCT.md`, `docs/ROADMAP.md`   |
 | Build, run, test, code style    | `docs/DEVELOPMENT.md`                  |
 | OS-specific camera code         | `docs/platforms/<os>.md`               |
+| Phone app or desktop↔phone protocol | `docs/platforms/android.md`        |
 | Why something is the way it is  | `docs/decisions/` (ADRs)               |
 
 ## Repo map (target layout)
 - `app/` — Tauri app: tray, window, UI (`app/ui`), Rust shell (`app/src-tauri`)
 - `crates/core` — connection state machine + session orchestration (no OS code)
-- `crates/adb` — talk to adb: list/track devices, mDNS, pair, connect, push, forward
-- `crates/stream` — launch scrcpy-server, demux H.264, decode to NV12 frames
+- `crates/adb` — talk to adb: track devices, mDNS, pair, Wi-Fi mode (tcpip), install, forward
+- `crates/stream` — install/start companion, protocol client, decode H.264 to NV12 frames
 - `crates/vcam` — `VirtualCamera` trait + per-OS backends
+- `android/` — Kotlin companion app (Camera2 → MediaCodec → local socket), `minSdk 29`
 - `native/windows-vcam` — C++ Media Foundation media source DLL
-- `third_party/` — pinned `scrcpy-server` and `adb` (fetched by script, not committed)
+- `third_party/` — pinned `adb` (fetched by script, not committed)
 
 ## Rules
 1. `crates/core` must stay platform-agnostic. OS code goes behind traits in `crates/vcam` / `crates/adb`.
 2. Connection status is owned by the state machine in `crates/core`. UI and tray only **render** it, never invent it.
-3. The scrcpy-server version is pinned; the client must send the exact same version string. Bump both together.
+3. Desktop ↔ phone protocol is versioned. Change `android/` and `crates/stream` together and bump `PROTOCOL_VERSION`.
 4. Never enable `adb tcpip` or pair a device without an explicit user action.
-5. Behavior or architecture change → update the matching doc in the same change. Significant choice → add an ADR.
-6. Prefer small, reviewable changes; run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` before finishing.
+5. Every phone feature must work on **Android 10** (API 29). Guard newer APIs with version checks.
+6. Never commit secrets: keystores, `local.properties`, `.env`.
+7. Behavior or architecture change → update the matching doc in the same change. Significant choice → add an ADR.
+8. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`).
 
 ## Status
 Planning phase — docs only, no code yet. Next step: Phase 0 spikes in `docs/ROADMAP.md`.

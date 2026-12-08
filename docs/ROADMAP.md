@@ -6,30 +6,35 @@ Tick boxes as work lands so humans and agents can see progress at a glance.
 ## Phase 0 — Spikes (prove the risky parts first)
 Throwaway code goes in `spikes/`. The goal is to learn, not to polish. Write findings back into the docs.
 
-- [ ] **S1 — Phone camera over adb.** Push scrcpy-server, start it with `video_source=camera`, and save the stream to `out.h264`. It plays in VLC/ffplay.
+- [ ] **S1 — Phone camera over adb (Android 10).** A minimal companion app (Camera2 → MediaCodec → local socket), installed with `adb install -g`, started with `am start`, read through `adb forward`. Save to `out.h264`; it plays in VLC/ffplay.
+- [ ] **S1b — Foreground-service rules.** Start the camera with the phone locked and unlocked on Android 10, 12 and 14+ (emulators are fine for 12/14). Record what works in [platforms/android.md](platforms/android.md).
 - [ ] **S2 — Windows virtual camera.** A minimal media source DLL + `MFCreateVirtualCamera` shows a test pattern in the Windows Camera app and in Teams/Zoom.
 - [ ] **S3 — Frames into the camera.** A separate process writes frames to shared memory and the S2 camera displays them. Confirm the ACL / `Global\` namespace approach (see [ADR 0004](decisions/0004-shared-memory-frame-transport.md)).
-- [ ] **S4 — Discovery.** List USB devices via `track-devices` and wireless devices via mDNS. Pair with a code, then connect.
+- [ ] **S4 — Discovery.** List USB devices via `track-devices`. On Android 10: `adb tcpip` → unplug → `adb connect ip:5555` → stream works. On 11+ (if available): mDNS + pairing.
 
-Exit: all four work on one Windows 11 machine with one Android 12+ phone.
+Exit: all of the above work on one Windows 11 machine with the **Android 10** test phone.
 
 ## Phase 1 — Windows 11 (MVP)
 
 ### M1 — Scaffold
 - [ ] Cargo workspace (`crates/*`, `app/src-tauri`) + Tauri v2 + Svelte UI builds.
-- [ ] `scripts/fetch-third-party` downloads the pinned `scrcpy-server` and `adb` and verifies their SHA-256.
-- [ ] CI: fmt, clippy, tests on Windows (and Linux for platform-agnostic crates).
+- [ ] `android/` Gradle project builds a debug APK; the desktop build bundles it.
+- [ ] `scripts/fetch-third-party` downloads the pinned `adb` and verifies its SHA-256.
+- [ ] CI: fmt, clippy, tests on Windows (and Linux for platform-agnostic crates); Android unit tests + lint.
 
 ### M2 — Devices
 - [ ] Real-time USB device list (plug/unplug, unauthorized, offline).
-- [ ] Wireless devices discovered via mDNS and shown separately.
+- [ ] **Android 10 Wi-Fi mode:** Enable/Disable Wi-Fi mode, remembered IPs auto-reconnect, manual IP entry, opt-in network scan.
+- [ ] Android 11+ wireless devices discovered via mDNS and shown separately.
 - [ ] Pair with a 6-digit code; pair with a QR code.
 - [ ] Remembered devices persist across restarts.
 
-### M3 — Stream
-- [ ] Connect starts scrcpy-server and decodes frames (hardware decode when available).
-- [ ] Front/back camera and 720p/1080p selection.
-- [ ] Demuxer and session logic unit-tested with recorded fixtures.
+### M3 — Companion app + stream
+- [ ] Companion app: camera foreground service, notification with Stop, protocol v1 ([platforms/android.md](platforms/android.md)).
+- [ ] Connect auto-installs or updates the companion, starts it, and decodes frames (hardware decode when available).
+- [ ] Front/back camera switch without reconnecting; 720p/1080p selection; correct rotation.
+- [ ] Works on Android 10, 12 and 14+.
+- [ ] Protocol framing and session logic unit-tested with recorded fixtures (both sides).
 
 ### M4 — Virtual camera
 - [ ] "PhoneCam Bridge" appears in the Camera app, Teams, Zoom, Chrome and OBS while the app runs.
@@ -48,9 +53,9 @@ Exit: all four work on one Windows 11 machine with one Android 12+ phone.
 
 ### M7 — Ship
 - [ ] Installer (Tauri bundler, NSIS or WiX) that registers the camera DLL (one-time admin) and unregisters it on uninstall.
-- [ ] Code-signed binaries (if a certificate is available).
-- [ ] User guide: enabling Developer options, USB and Wireless debugging.
-- [ ] Third-party licenses (scrcpy Apache-2.0, adb, FFmpeg LGPL) included.
+- [ ] Code-signed binaries (if a certificate is available); release APK signed with a key kept out of the repo.
+- [ ] User guide: enabling Developer options, USB debugging, Wi-Fi mode (Android 10) and Wireless debugging (11+), "Install via USB" on Xiaomi/Oppo/Vivo.
+- [ ] Third-party licenses (adb, FFmpeg LGPL) included.
 
 ### M1.x — Nice to have
 - [ ] On-demand camera: the phone camera runs only while an app uses the webcam (F12).
@@ -69,6 +74,6 @@ Exit: all four work on one Windows 11 machine with one Android 12+ phone.
 - [ ] Menu bar icon behavior matches the tray.
 
 ## Later / maybe
-- Optional companion Android app for phones older than Android 12
+- Companion app on the Play Store as an extra install channel
 - Phone microphone as a virtual mic
 - Multiple phones at once (multiple virtual cameras)

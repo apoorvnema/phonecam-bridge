@@ -7,9 +7,11 @@
 
 ```mermaid
 flowchart LR
-    subgraph Phone["Android phone (12+)"]
-        CAM[Camera] --> ENC[MediaCodec<br/>H.264 encoder]
-        ENC --> SRV[scrcpy-server<br/>pushed via adb]
+    subgraph Phone["Android phone (10+)"]
+        subgraph Comp["Companion app (auto-installed via adb)"]
+            CAM[Camera2] --> ENC[MediaCodec<br/>H.264 encoder]
+            ENC --> SRV[Local socket<br/>phonecam_bridge]
+        end
     end
 
     subgraph PC["Computer"]
@@ -37,32 +39,35 @@ flowchart LR
     UI -- "user commands" --> CORE
 ```
 
-**In one sentence:** the phone encodes its camera to H.264, adb carries the stream to the PC (over the cable or Wi-Fi), the app decodes it to raw frames, and an OS-registered virtual camera serves those frames to any app.
+**In one sentence:** a small companion app on the phone encodes the camera to H.264 (the desktop installs and starts it over adb), adb carries the stream to the PC (over the cable or Wi-Fi), the app decodes it to raw frames, and an OS-registered virtual camera serves those frames to any app.
 
 ## 2. Why this shape (summary)
 | Choice | Why | ADR |
 |---|---|---|
-| No phone app; push `scrcpy-server` over adb | Zero install on the phone, proven open-source camera capture (Android 12+) | [0001](decisions/0001-use-scrcpy-server-on-phone.md) |
+| Companion Android app, auto-installed over adb | The only way to capture the camera on **Android 10–11**; one path for all versions | [0006](decisions/0006-companion-android-app.md) (supersedes 0001) |
 | Rust + Tauri v2 desktop app | One codebase for tray, window and autostart on Win/Linux/mac; small binaries; memory safe | [0002](decisions/0002-rust-and-tauri-desktop-app.md) |
 | Windows 11 Media Foundation virtual camera | Official OS API, user-mode, no kernel driver, visible to all apps | [0003](decisions/0003-windows-media-foundation-virtual-camera.md) |
 | Shared-memory frame transport | The camera component runs inside an OS service process, not our app | [0004](decisions/0004-shared-memory-frame-transport.md) |
-| Discovery via adb + mDNS | Reuses Android's own Wireless debugging advertisement | [0005](decisions/0005-device-discovery.md) |
+| Discovery via adb + mDNS | Reuses Android's own Wireless debugging advertisement (Android 11+) | [0005](decisions/0005-device-discovery.md) |
+| Wi-Fi on Android 10 via `adb tcpip` | Android 10 has no Wireless debugging; one-time USB setup | [0007](decisions/0007-wifi-on-android-10.md) |
 
 ## 3. Components
 
 ### 3.1 `crates/adb` — talking to devices
 - Starts or reuses the adb server (bundled `adb` from `third_party/`).
 - **USB/known devices:** subscribes to `host:track-devices` on the adb server socket (`localhost:5037`) and gets real-time events for added, removed, `unauthorized` and `offline` devices.
-- **Wireless discovery:** browses mDNS for `_adb-tls-connect._tcp` (ready to connect) and `_adb-tls-pairing._tcp` (waiting for pairing).
-- **Actions:** `pair(host:port, code)`, `connect(host:port)`, `push(file)`, `forward(local, remote)`, `shell(cmd)`.
+- **Wireless discovery (Android 11+):** browses mDNS for `_adb-tls-connect._tcp` (ready to connect) and `_adb-tls-pairing._tcp` (waiting for pairing).
+- **Wi-Fi mode (Android 10, or fallback):** `enable_tcpip(serial)` over USB, then remembered-IP probing, manual entry, and an opt-in subnet scan. See [ADR 0007](decisions/0007-wifi-on-android-10.md).
+- **Actions:** `pair(host:port, code)`, `connect(host:port)`, `install(apk)`, `forward(local, remote)`, `shell(cmd)`.
 - Exposes a single `DeviceEvent` stream to `core`. Callers never parse adb text output; this crate does.
 
 ### 3.2 `crates/stream` — getting frames
-1. Push `scrcpy-server.jar` to `/data/local/tmp/` (skip if the hash already matches).
-2. `adb forward tcp:<free port> localabstract:scrcpy_<scid>`.
-3. Start the server with `adb shell CLASSPATH=... app_process / com.genymobile.scrcpy.Server <VERSION> video_source=camera camera_facing=back camera_size=1280x720 max_fps=30 audio=false control=false tunnel_forward=true ...`.
-4. Read the socket: an optional dummy byte, the codec header (codec id, width, height), then packets of `[8-byte PTS+flags][4-byte size][payload]`.
-5. Decode H.264 to **NV12** frames (FFmpeg, hardware-accelerated where available; behind a `Decoder` trait).
+Full spec: [platforms/android.md](platforms/android.md).
+1. Ensure the companion app is installed and current (`adb install -r -g` with the bundled APK if missing or older).
+2. Start it via `am start` (a transparent activity starts the camera foreground service).
+3. `adb forward tcp:<free port> localabstract:phonecam_bridge`.
+4. Handshake (`Hello` / `HelloAck` with protocol version + camera list), then `StartVideo`. Read `[type][len][payload]` messages; video payloads are `[flags][pts][H.264]`.
+5. Decode H.264 to **NV12** frames, applying the `rotation` from `StreamInfo` (FFmpeg, hardware-accelerated where available; behind a `Decoder` trait).
 6. Output `Frame { width, height, pts, nv12 bytes }` on a bounded channel holding 2 frames. If the consumer is slow, old frames are dropped, never queued, which keeps latency low.
 
 ### 3.3 `crates/vcam` — being a camera
@@ -79,6 +84,10 @@ trait VirtualCamera {
 | `windows` | `MFCreateVirtualCamera` + our media source DLL (`native/windows-vcam`) reading shared memory | 1 |
 | `linux` | PipeWire video source node and/or v4l2loopback device | 2 |
 | `macos` | CoreMediaIO Camera Extension (system extension) fed through its sink stream | 3 |
+
+### 3.3b `android/` — the phone side
+- Kotlin companion app, `minSdk 29` (Android 10). Camera2 → MediaCodec → local socket, running in a camera foreground service with a visible notification.
+- Controlled entirely by the desktop. It has no settings of its own.
 
 ### 3.4 `crates/core` — the brain
 - Owns the **connection state machine** (section 5) and the active `Session`.
@@ -110,7 +119,7 @@ stateDiagram-v2
     Pairing --> NotConnected: paired / failed
     NotConnected --> Connecting: user clicks Connect / auto-connect
     Connecting --> Connected: first frame decoded
-    Connecting --> Error: unauthorized / Android < 12 / camera busy
+    Connecting --> Error: unauthorized / install blocked / camera busy
     Connected --> Reconnecting: stream lost / device offline
     Reconnecting --> Connected: recovered
     Reconnecting --> Disconnected: retries exhausted
@@ -123,7 +132,7 @@ stateDiagram-v2
 |---|---|---|
 | **Not connected** | App is idle; devices may be listed | grey |
 | **Pairing** | Waiting for a wireless pairing to finish | blue (pulsing) |
-| **Connecting** | Starting the camera on the phone | yellow |
+| **Connecting** | Installing/starting the companion app and the camera | yellow |
 | **Connected** | Camera is live; apps can use it | green |
 | **Reconnecting** | Lost the link; retrying automatically | yellow (pulsing) |
 | **Disconnected** | Was connected, lost the phone, gave up retrying | orange |
@@ -138,34 +147,42 @@ Rules:
 - The camera is registered **while the app runs**, using a session lifetime on Windows. Quitting removes it, which avoids ghost cameras.
 - When no phone frames are available, the camera serves a **placeholder** image ("PhoneCam Bridge – phone not connected"). Video apps never hang or error.
 - Advertised formats: 1280×720 and 1920×1080 at 30 fps, NV12. Phone frames are scaled or letterboxed if they don't match.
-- The camera source reports `consumer_active`. Later (F12), `core` can start or stop the phone camera on demand.
+- The camera source reports `consumer_active`. Later (F12), `core` sends `StartVideo` / `StopVideo` so the phone camera runs only while an app uses the webcam.
 
 ## 7. Errors users will hit (and what we say)
 | Cause | Detection | Message |
 |---|---|---|
 | USB debugging not authorized | device state `unauthorized` | "Tap **Allow** on your phone's USB debugging prompt." |
-| Android < 12 | `getprop ro.build.version.sdk` < 31 | "Camera streaming needs Android 12 or newer." |
-| Camera in use on phone | scrcpy-server error output | "Another app on the phone is using the camera." |
+| Android < 10 | `getprop ro.build.version.sdk` < 29 | "PhoneCam Bridge needs Android 10 or newer." |
+| App install blocked (Xiaomi/Oppo/Vivo) | `INSTALL_FAILED_USER_RESTRICTED` | "Turn on **Install via USB** in Developer options, then retry." |
+| Camera in use on phone | companion `Error{camera_busy}` | "Another app on the phone is using the camera." |
+| Companion can't start the camera (locked phone, Android 11+) | no `HelloAck` / `Error{camera_denied}` | "Unlock your phone and try again." |
+| Android 10 Wi-Fi mode lost after phone reboot | remembered IP refuses on 5555 | "Phone restarted — plug in USB once and click **Enable Wi-Fi mode**." |
 | Another adb version running | adb server version mismatch | "Another adb (e.g. Android Studio) is running…" and an option to reuse it |
 | Windows 10 | OS build < 22000 | "Virtual camera needs Windows 11." |
 
 ## 8. Security and privacy
-- Everything stays local: adb over USB, or the LAN with TLS pairing (Wireless debugging).
-- We never enable legacy `adb tcpip 5555` silently. If offered at all, it is opt-in with a warning.
+- Everything stays local: adb over USB, or the LAN (Wireless debugging with TLS pairing on Android 11+; `adb tcpip` on Android 10).
+- We never enable `adb tcpip 5555` silently. It is an explicit **Enable Wi-Fi mode** action with a trusted-network warning, and it can be turned off (`adb usb`).
+- The companion app opens **no network port**. It is reachable only through adb, and it shows a persistent notification while the camera is on.
+- The APK signing key is never committed.
 - The adb RSA key stays in the user's standard adb key location. We don't copy or upload it.
 - The shared memory section's ACL allows only the current user and the camera service.
 - No telemetry. Logs are local (`<data dir>/logs`) and reachable via tray → *Open logs*.
 
 ## 9. Testing strategy
 - **Unit:** state machine transitions, packet demuxer, settings, backoff. All use fakes for adb and vcam.
-- **Fixture replay:** a recorded scrcpy stream file served by a fake TCP "device", so tests run in CI without a phone.
-- **Integration (manual matrix):** Windows Camera app, Teams, Zoom, Chrome (Meet), OBS × USB / Wi-Fi × 720p / 1080p.
+- **Android:** unit tests for protocol framing; instrumented tests on an emulator for the service lifecycle.
+- **Fixture replay:** a recorded companion stream file served by a fake TCP "device", so tests run in CI without a phone.
+- **Integration (manual matrix):** Windows Camera app, Teams, Zoom, Chrome (Meet), OBS × USB / Wi-Fi × 720p / 1080p × **Android 10, 12, 14+**.
 - **Soak:** 1-hour stream, plus a sleep/resume cycle and a Wi-Fi toggle.
 
 ## 10. Glossary
 - **adb** — Android Debug Bridge. A PC-side server that talks to phones over USB or TCP.
 - **Wireless debugging** — Android 11+ feature: adb over Wi-Fi with TLS pairing and mDNS advertisement.
-- **scrcpy-server** — the phone-side half of the open-source scrcpy project (Apache-2.0). It captures the screen or camera and encodes it.
+- **Wi-Fi mode / `adb tcpip`** — older way to run adb over Wi-Fi. Must be enabled over USB, and is turned off when the phone reboots. Our Android 10 path.
+- **Companion app** — our small Android app that captures and encodes the camera. Installed and controlled by the desktop over adb.
+- **Foreground service** — an Android background task with a visible notification. Required for camera use when no screen is shown.
 - **NV12** — a common raw YUV 4:2:0 frame format used by cameras and video APIs.
 - **Frame Server** — the Windows service that hosts camera sources and shares them among apps.
 - **Media source** — a COM component that produces video for Media Foundation. Our Windows "camera".

@@ -10,11 +10,13 @@
 | Tauri v2 prerequisites | WebView2 (Windows), webkit2gtk (Linux) |
 | Visual Studio 2022 Build Tools + Windows SDK | C++ camera DLL, Media Foundation headers |
 | FFmpeg dev libraries | H.264 decoding |
-| An Android 12+ phone with Developer options enabled | Testing |
+| JDK 17 + Android SDK (Android Studio or command-line tools) | Companion app (`android/`) |
+| An Android 10+ phone with Developer options enabled | Testing (the reference device is Android 10) |
 
 ## First run (planned)
 ```sh
-scripts/fetch-third-party      # downloads pinned scrcpy-server + adb into third_party/
+scripts/fetch-third-party      # downloads pinned adb into third_party/
+(cd android && ./gradlew assembleDebug)   # companion APK, bundled by the desktop build
 pnpm install --dir app/ui
 cargo build
 cargo tauri dev                # run the app with hot reload
@@ -30,6 +32,7 @@ cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
+Android: `cd android && ./gradlew test lint`.
 Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded stream fixtures.
 
 ## Conventions
@@ -38,6 +41,8 @@ Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded
 - **Logging:** `tracing`. Use `info` for state changes, `debug` for protocol detail, and never log frame data.
 - **Async:** tokio for I/O; CPU-heavy work (decode, copy) on dedicated threads.
 - **Versions:** third-party versions and hashes live in `third_party/versions.toml`, the single place to bump them.
+- **Desktop ↔ phone protocol:** defined in `docs/platforms/android.md`. Change both sides in the same PR and bump `PROTOCOL_VERSION`.
+- **Secrets:** never commit keystores (`*.jks`, `*.keystore`), `local.properties` or `.env` files. `.gitignore` covers them.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:` …). Keep them small.
 
 ## Documentation rules
@@ -49,6 +54,7 @@ Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded
 
 ## Testing with a phone
 1. Phone: Settings → About phone → tap **Build number** 7×, which enables Developer options.
-2. Developer options → enable **USB debugging** (and/or **Wireless debugging**).
-3. Plug in USB and accept the RSA prompt. Or, for wireless, use *Pair device with pairing code* or a QR code.
-4. `third_party/adb devices` should list the phone as `device`.
+2. Developer options → enable **USB debugging**. On Xiaomi/Oppo/Vivo, also enable **Install via USB**.
+3. Plug in USB and accept the RSA prompt. `third_party/adb devices` should list the phone as `device`.
+4. Wi-Fi on **Android 10**: while plugged in, run `adb tcpip 5555`, then `adb connect <phone-ip>:5555` and unplug. This lasts until the phone reboots.
+5. Wi-Fi on **Android 11+**: Developer options → **Wireless debugging** → *Pair device with pairing code*.

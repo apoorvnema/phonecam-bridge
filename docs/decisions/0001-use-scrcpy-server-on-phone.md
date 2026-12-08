@@ -1,6 +1,6 @@
 # 0001 — Use scrcpy-server on the phone (no companion app)
 
-- **Status:** Accepted
+- **Status:** Superseded by [0006](0006-companion-android-app.md), because Android 10 support became mandatory and scrcpy camera capture needs Android 12+.
 - **Date:** 2026-12-08
 
 ## Context
