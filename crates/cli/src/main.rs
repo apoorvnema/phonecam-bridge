@@ -3,6 +3,8 @@
 //! - `phonecam-cli devices` lists phones adb can see.
 //! - `phonecam-cli stream` connects to the companion app, streams for a few seconds, and prints
 //!   statistics. Everything stays **in memory**: no video is written to disk.
+//! - `phonecam-cli webcam` streams the phone into the "PhoneCam Bridge" virtual camera (Windows).
+//! - `phonecam-cli wifi` switches a USB-connected Android 10 phone to Wi-Fi mode (ADR 0007).
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -57,6 +59,30 @@ enum Cmd {
         #[arg(long)]
         no_feed: bool,
     },
+    /// Use the phone as the "PhoneCam Bridge" webcam (Windows): phone → decode → virtual camera.
+    Webcam {
+        #[arg(long, default_value = default_apk())]
+        apk: PathBuf,
+        /// "back", "front", or a camera id.
+        #[arg(long, default_value = "back")]
+        camera: String,
+        /// Size requested from the phone. Frames are scaled to whatever the app asks for.
+        #[arg(long, default_value = "1280x720")]
+        size: String,
+        #[arg(long, default_value_t = 6_000_000)]
+        bitrate: u32,
+        /// How long to run.
+        #[arg(long, default_value_t = 300)]
+        seconds: u64,
+    },
+    /// Switch a USB-connected phone to Wi-Fi (`adb tcpip`), then connect to it over the network.
+    /// Unplug the cable afterwards. Lasts until the phone reboots. `--off` switches back to USB.
+    Wifi {
+        #[arg(long, default_value_t = 5555)]
+        port: u16,
+        #[arg(long)]
+        off: bool,
+    },
     /// Open the virtual camera like an app would and report what it shows (Windows).
     VcamProbe {
         #[arg(long, default_value = "1280x720")]
@@ -109,6 +135,33 @@ fn main() -> Result<()> {
                     switch,
                 },
             )
+        }
+        Cmd::Webcam {
+            apk,
+            camera,
+            size,
+            bitrate,
+            seconds,
+        } => {
+            let device = pick_device(&adb, cli.serial.as_deref())?;
+            let (width, height) = parse_size(&size)?;
+            vcam::webcam(
+                &device,
+                StreamArgs {
+                    apk,
+                    camera,
+                    width,
+                    height,
+                    fps: 30,
+                    bitrate,
+                    seconds,
+                    switch: false,
+                },
+            )
+        }
+        Cmd::Wifi { port, off } => {
+            let device = pick_device(&adb, cli.serial.as_deref())?;
+            wifi(&adb, &device, port, off)
         }
         Cmd::Vcam { seconds, no_feed } => vcam::host(seconds, !no_feed),
         Cmd::VcamProbe { size, frames } => {
@@ -177,6 +230,106 @@ mod vcam {
         Ok(())
     }
 
+    /// Phone → H.264 decode (Media Foundation) → shared memory → virtual camera.
+    pub fn webcam(adb: &phonecam_adb::Adb, a: super::StreamArgs) -> Result<()> {
+        use phonecam_stream::decode::scale_nv12;
+        use phonecam_stream::{new_decoder, Control, Message, Session, SessionOptions};
+
+        let mut cam = WindowsVirtualCamera::start()?;
+        let opts = SessionOptions {
+            apk: a.apk.is_file().then_some(a.apk.clone()),
+            ..Default::default()
+        };
+        let mut session = Session::connect(adb, &opts)?;
+        let camera = session
+            .find_camera(&a.camera)
+            .ok_or_else(|| anyhow::anyhow!("no camera matching {:?}", a.camera))?
+            .clone();
+        session.send(&Control::StartVideo {
+            camera_id: camera.id.clone(),
+            width: a.width,
+            height: a.height,
+            fps: a.fps,
+            bitrate: a.bitrate,
+        })?;
+        session.set_read_timeout(Some(Duration::from_secs(5)))?;
+        println!(
+            "Phone connected (companion v{}). {:?} shows the {} camera for {}s. Open it in any app.",
+            session.app_version,
+            win::FRIENDLY_NAME,
+            camera.facing,
+            a.seconds
+        );
+
+        let mut decoder = None;
+        let start = Instant::now();
+        let (mut decoded, mut pushed, mut window) = (0u64, 0u64, 0u64);
+        let mut last_report = Instant::now();
+        let mut last_consumer: Option<ConsumerState> = None;
+        while start.elapsed() < Duration::from_secs(a.seconds) {
+            match session.recv()? {
+                Message::Control(Control::StreamInfo {
+                    width,
+                    height,
+                    rotation,
+                    facing,
+                }) => {
+                    println!("  phone streams {width}x{height} {facing}, rotation {rotation}°");
+                    decoder = Some(new_decoder(width, height)?);
+                }
+                Message::Control(Control::Error { code, message }) => {
+                    bail!("phone error {code}: {message}")
+                }
+                Message::Control(_) | Message::Unknown(_) => {}
+                Message::Video(p) => {
+                    let Some(dec) = decoder.as_mut() else {
+                        continue;
+                    };
+                    let frames = dec.decode(&p)?;
+                    decoded += frames.len() as u64;
+                    let consumer = cam.consumer();
+                    if consumer != last_consumer {
+                        match consumer {
+                            Some(c) if c.active => {
+                                println!("  app is streaming at {}x{}", c.width, c.height)
+                            }
+                            Some(_) => println!("  app stopped streaming"),
+                            None => {}
+                        }
+                        last_consumer = consumer;
+                    }
+                    let (Some(f), Some(c)) = (frames.last(), consumer) else {
+                        continue;
+                    };
+                    if !c.active || c.width == 0 || c.height == 0 {
+                        continue;
+                    }
+                    let data = scale_nv12(&f.data, f.width, f.height, c.width, c.height);
+                    if cam.push_frame(&Nv12Frame {
+                        width: c.width,
+                        height: c.height,
+                        data: &data,
+                    })? {
+                        pushed += 1;
+                        window += 1;
+                    }
+                }
+            }
+            if last_report.elapsed() >= Duration::from_secs(5) {
+                println!(
+                    "  {:.1} fps into the camera ({decoded} decoded so far)",
+                    window as f64 / last_report.elapsed().as_secs_f64()
+                );
+                window = 0;
+                last_report = Instant::now();
+            }
+        }
+        println!(
+            "Done: decoded {decoded}, delivered {pushed} frames. Nothing was written to disk."
+        );
+        Ok(())
+    }
+
     pub fn probe(width: u32, height: u32, frames: u32) -> Result<()> {
         let r = win::probe(win::FRIENDLY_NAME, width, height, frames)?;
         println!("Video capture devices: {:?}", r.device_names);
@@ -198,7 +351,7 @@ mod vcam {
             .count();
         let other = r.signatures.len() - feed - placeholder;
         println!(
-            "Read {} frames in {:.2}s ({:.1} fps): {feed} test-pattern, {placeholder} placeholder, {other} unrecognized",
+            "Read {} frames in {:.2}s ({:.1} fps): {feed} test-pattern, {placeholder} placeholder, {other} other (live video)",
             r.frames,
             r.seconds,
             r.frames as f64 / r.seconds.max(0.001)
@@ -219,6 +372,9 @@ mod vcam {
     pub fn probe(_: u32, _: u32, _: u32) -> Result<()> {
         host(0, false)
     }
+    pub fn webcam(_: &phonecam_adb::Adb, _: super::StreamArgs) -> Result<()> {
+        host(0, false)
+    }
 }
 
 fn devices(adb: &Adb) -> Result<()> {
@@ -235,6 +391,33 @@ fn devices(adb: &Adb) -> Result<()> {
             d.model.unwrap_or_default()
         );
     }
+    Ok(())
+}
+
+/// Android 10 Wi-Fi mode (ADR 0007). Running this command is the explicit user action.
+fn wifi(adb: &Adb, device: &Adb, port: u16, off: bool) -> Result<()> {
+    if off {
+        device.usb()?;
+        println!("Phone is back in USB-only mode.");
+        return Ok(());
+    }
+    let ip = device.wifi_ip()?.context(
+        "the phone is not on Wi-Fi. Turn on Wi-Fi, join the same network as this PC, and retry",
+    )?;
+    let addr = format!("{ip}:{port}");
+    println!("Phone is on Wi-Fi. Enabling adb over Wi-Fi on port {port}…");
+    device.tcpip(port)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        std::thread::sleep(Duration::from_millis(1000));
+        match adb.connect(&addr) {
+            Ok(()) => break,
+            Err(e) if Instant::now() >= deadline => return Err(e.into()),
+            Err(_) => {}
+        }
+    }
+    println!("Connected over Wi-Fi as {addr}. You can unplug the USB cable now.");
+    println!("Use it with: phonecam-cli --serial {addr} webcam");
     Ok(())
 }
 
@@ -259,7 +442,7 @@ fn parse_size(s: &str) -> Result<(u32, u32)> {
     Ok((w.parse()?, h.parse()?))
 }
 
-struct StreamArgs {
+pub struct StreamArgs {
     apk: PathBuf,
     camera: String,
     width: u32,

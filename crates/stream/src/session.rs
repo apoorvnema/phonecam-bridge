@@ -111,12 +111,37 @@ impl Session {
         Ok(())
     }
 
+    /// A second handle for sending control messages, so one thread can block in [`Session::recv`]
+    /// while another sends `StartVideo` / `StopVideo`.
+    pub fn sender(&self) -> Result<ControlSender> {
+        Ok(ControlSender {
+            writer: BufWriter::new(self.reader.get_ref().try_clone()?),
+        })
+    }
+
     /// Picks a camera by facing (`"back"` / `"front"`) or by exact id.
     pub fn find_camera(&self, facing_or_id: &str) -> Option<&CameraInfo> {
         self.cameras
             .iter()
             .find(|c| c.id == facing_or_id)
             .or_else(|| self.cameras.iter().find(|c| c.facing == facing_or_id))
+    }
+}
+
+/// Sends control messages on a session's connection. See [`Session::sender`].
+pub struct ControlSender {
+    writer: BufWriter<TcpStream>,
+}
+
+impl ControlSender {
+    pub fn send(&mut self, msg: &Control) -> Result<()> {
+        protocol::write_control(&mut self.writer, msg)?;
+        Ok(())
+    }
+
+    /// Closes the connection, which also ends a [`Session::recv`] blocked on another thread.
+    pub fn close(&mut self) {
+        let _ = self.writer.get_ref().shutdown(std::net::Shutdown::Both);
     }
 }
 

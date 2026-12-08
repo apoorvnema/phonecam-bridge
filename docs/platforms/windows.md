@@ -99,7 +99,7 @@ cargo run -p phonecam-cli -- vcam-probe          # automated check (run while `v
 - The app itself always runs unelevated.
 
 ## Decode and record with built-in Windows components
-- **Decode:** Media Foundation H.264 decoder MFT (hardware via DXVA/D3D11), output NV12. No FFmpeg.
+- **Decode:** Media Foundation H.264 decoder MFT, output NV12 (`crates/stream/src/decode/win.rs`). It runs in software today, with low-latency mode on; D3D11 hardware decoding is a later optimization. No FFmpeg. The decoder's padded coded size (e.g. 1088 rows) is cropped to the size the phone announced.
 - **Record:** `IMFSinkWriter` to `.mp4` with the H.264 stream passed through (no re-encode). Used only in Recording mode.
 - **USB:** adb uses Windows' built-in WinUSB driver, which most modern phones bind to automatically. The Android 10 test phone works over USB.
 

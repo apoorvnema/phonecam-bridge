@@ -10,9 +10,11 @@ Throwaway code goes in `spikes/`. The goal is to learn, not to polish. Write fin
 - [ ] **S1b — Foreground-service rules.** Start the camera with the phone locked and unlocked on Android 10, 12 and 14+ (emulators are fine for 12/14). Record what works in [platforms/android.md](platforms/android.md).
 - [x] **S2 — Windows virtual camera.** ✅ 2026-12-08: registered via `MFCreateVirtualCamera`, loaded by Frame Server, placeholder at 30 fps. Verified with an automated Source Reader probe; still to check by eye in Teams/Zoom.
 - [x] **S3 — Frames into the camera.** ✅ 2026-12-08: the app feeds NV12 through shared memory and 97% of frames reach the app (the rest are the placeholder before the first push), at 720p and 1080p. The DLL creates the `Global\` section. Details in [platforms/windows.md](platforms/windows.md#s2--s3-results).
-- [ ] **S4 — Discovery.** List USB devices via `track-devices`. On Android 10: `adb tcpip` → unplug → `adb connect ip:5555` → stream works. On 11+ (if available): mDNS + pairing.
+- [ ] **S4 — Discovery.** 🟡 2026-12-08: `phonecam-cli wifi` (tcpip → connect, `--off` to revert) and the adb helpers are written and unit-tested. The live test is waiting on the test phone, which had Wi-Fi turned off. List USB devices via `track-devices`. On Android 10: `adb tcpip` → unplug → `adb connect ip:5555` → stream works. On 11+ (if available): mDNS + pairing.
 
 Exit: all of the above work on one Windows 11 machine with the **Android 10** test phone.
+
+**End to end (2026-12-08):** `phonecam-cli webcam` runs the whole path: phone → H.264 → Windows' built-in decoder → shared memory → "PhoneCam Bridge" camera. On the Android 10 test phone over USB: ~28 fps decoded, live phone video seen by a Source Reader at 720p and 1080p (scaled). Rotation isn't applied yet (M3), so a phone held upright looks sideways.
 
 ## Phase 1 — Windows 11 (MVP)
 

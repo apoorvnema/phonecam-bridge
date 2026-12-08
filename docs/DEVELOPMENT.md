@@ -17,6 +17,14 @@ cargo run -p phonecam-cli -- stream --switch      # also tests live front/back s
 scripts/dev-register-vcam.ps1
 cargo run -p phonecam-cli -- vcam --seconds 120   # "PhoneCam Bridge" exists while this runs
 cargo run -p phonecam-cli -- vcam-probe            # in a second terminal: automated check
+
+# 4. The real thing: your phone as the "PhoneCam Bridge" webcam
+cargo run -p phonecam-cli -- webcam --seconds 600
+
+# 5. Android 10 Wi-Fi mode (phone plugged in, Wi-Fi on, same network as the PC)
+cargo run -p phonecam-cli -- wifi                  # prints the --serial to use, then unplug
+cargo run -p phonecam-cli -- --serial <ip>:5555 webcam
+cargo run -p phonecam-cli -- wifi --off            # back to USB-only
 ```
 `stream` installs or updates the companion app automatically (from `android/app/build/outputs/apk/debug/`).
 It uses `adb` from `PHONECAM_ADB`, then `third_party/adb/`, then `PATH`.

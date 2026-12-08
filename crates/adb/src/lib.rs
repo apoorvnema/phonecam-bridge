@@ -8,6 +8,7 @@
 //! 2. the bundled copy next to the executable, or in `third_party/adb/`
 //! 3. `adb` on `PATH` (developer machines)
 
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -199,6 +200,62 @@ impl Adb {
         self.run(&["forward", "--remove", &format!("tcp:{local_port}")])
             .map(|_| ())
     }
+
+    // ---- Wi-Fi mode (ADR 0007). Only ever called after an explicit user action. ----
+
+    /// The phone's Wi-Fi IPv4 address, or `None` if Wi-Fi is off or not connected.
+    pub fn wifi_ip(&self) -> Result<Option<Ipv4Addr>> {
+        Ok(parse_inet(&self.shell("ip -f inet addr show wlan0")?))
+    }
+
+    /// `adb tcpip <port>`: restarts adbd on the phone listening on TCP. Lasts until reboot.
+    pub fn tcpip(&self, port: u16) -> Result<()> {
+        let out = self.run(&["tcpip", &port.to_string()])?;
+        if out.contains("error") {
+            return Err(AdbError::Failed {
+                args: format!("tcpip {port}"),
+                message: out.trim().to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// `adb connect <host:port>`. adb exits 0 even on failure, so check the message.
+    pub fn connect(&self, addr: &str) -> Result<()> {
+        let out = self.run(&["connect", addr])?;
+        if connect_succeeded(&out) {
+            Ok(())
+        } else {
+            Err(AdbError::Failed {
+                args: format!("connect {addr}"),
+                message: out.trim().to_owned(),
+            })
+        }
+    }
+
+    pub fn disconnect(&self, addr: &str) -> Result<()> {
+        self.run(&["disconnect", addr]).map(|_| ())
+    }
+
+    /// `adb usb`: switches the phone back to USB-only mode (closes the Wi-Fi port).
+    pub fn usb(&self) -> Result<()> {
+        self.run(&["usb"]).map(|_| ())
+    }
+}
+
+/// Extracts the address from `ip -f inet addr show wlan0` output (`inet 192.168.1.23/24 ...`).
+pub fn parse_inet(text: &str) -> Option<Ipv4Addr> {
+    text.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("inet ")?;
+        rest.split(['/', ' ']).next()?.parse().ok()
+    })
+}
+
+/// `adb connect` prints "connected to x" or "already connected to x" on success.
+pub fn connect_succeeded(output: &str) -> bool {
+    let o = output.trim();
+    (o.starts_with("connected to") || o.starts_with("already connected to"))
+        && !o.contains("failed")
 }
 
 impl Default for Adb {
@@ -328,6 +385,32 @@ mod tests {
             "package:com.example.app.extra versionCode:9\npackage:com.example.app versionCode:3\n";
         assert_eq!(parse_version_code(text, "com.example.app"), Some(3));
         assert_eq!(parse_version_code("", "com.example.app"), None);
+    }
+
+    #[test]
+    fn parses_wifi_address() {
+        let text = "30: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP group default qlen 3000
+    inet 192.168.1.23/24 brd 192.168.1.255 scope global wlan0
+       valid_lft forever preferred_lft forever
+";
+        assert_eq!(parse_inet(text), Some(Ipv4Addr::new(192, 168, 1, 23)));
+        assert_eq!(parse_inet("Device \"wlan0\" does not exist."), None);
+        assert_eq!(parse_inet(""), None);
+    }
+
+    #[test]
+    fn recognizes_connect_results() {
+        assert!(connect_succeeded(
+            "connected to 192.168.1.23:5555
+"
+        ));
+        assert!(connect_succeeded("already connected to 192.168.1.23:5555"));
+        assert!(!connect_succeeded(
+            "failed to connect to '192.168.1.23:5555': Connection refused"
+        ));
+        assert!(!connect_succeeded(
+            "cannot connect to 192.168.1.23:5555: No route to host (10065)"
+        ));
     }
 
     #[test]
