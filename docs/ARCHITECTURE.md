@@ -67,7 +67,7 @@ Full spec: [platforms/android.md](platforms/android.md).
 2. Start it via `am start` (a transparent activity starts the camera foreground service).
 3. `adb forward tcp:<free port> localabstract:phonecam_bridge`.
 4. Handshake (`Hello` / `HelloAck` with protocol version + camera list), then `StartVideo`. Read `[type][len][payload]` messages; video payloads are `[flags][pts][H.264]`.
-5. Decode H.264 to **NV12** frames, applying the `rotation` from `StreamInfo` (FFmpeg, hardware-accelerated where available; behind a `Decoder` trait).
+5. Decode H.264 to **NV12** frames, applying the `rotation` from `StreamInfo`. Decoding uses the **OS built-in decoder** (Windows: Media Foundation; macOS: VideoToolbox; Linux: bundled FFmpeg), hardware-accelerated, behind a `Decoder` trait. See [ADR 0008](decisions/0008-self-contained-release-and-no-disk-writes.md).
 6. Output `Frame { width, height, pts, nv12 bytes }` on a bounded channel holding 2 frames. If the consumer is slow, old frames are dropped, never queued, which keeps latency low.
 
 ### 3.3 `crates/vcam` — being a camera
@@ -104,8 +104,10 @@ trait VirtualCamera {
 ## 4. Data flow and threads
 ```
 [adb socket reader] ──packets──▶ [decoder] ──NV12──▶ [vcam writer] ──shm──▶ OS camera
-      (tokio task)            (dedicated thread)     (dedicated thread)
+      (tokio task)        │    (dedicated thread)     (dedicated thread)
+                          └──(only while Recording)──▶ [recorder: H.264 → .mp4, no re-encode]
 ```
+- **Memory only by default.** Nothing in the streaming path touches the disk. The recorder is the only disk writer, and it exists only while the user is recording.
 - Async (tokio) for I/O and control; dedicated threads for decode and frame copy.
 - Bounded channels of size 1–2 everywhere: **drop frames, never build latency.**
 - Formats: H.264 on the wire → NV12 internally (the native format for Media Foundation and VideoToolbox). Linux may convert to YUYV for v4l2loopback.
@@ -149,6 +151,16 @@ Rules:
 - Advertised formats: 1280×720 and 1920×1080 at 30 fps, NV12. Phone frames are scaled or letterboxed if they don't match.
 - The camera source reports `consumer_active`. Later (F12), `core` sends `StartVideo` / `StopVideo` so the phone camera runs only while an app uses the webcam.
 
+## 6b. Recording mode
+- `Recorder` trait in `crates/stream`: Windows Media Foundation Sink Writer, macOS AVAssetWriter, Linux FFmpeg. It remuxes the H.264 packets as received into `.mp4`, so there's no re-encode and almost no CPU cost.
+- Recording is a flag **alongside** the connection state, not a state itself. The tray shows a red dot while recording.
+- It is user-started only, and saves to the OS Videos folder as `PhoneCam_YYYY-MM-DD_HH-MM-SS.mp4`.
+- It auto-stops if free disk space drops below 1 GB or the connection is lost. The file is always finalized.
+
+## 6c. What ships in the release
+Everything needed is inside the installer. Nothing else is installed on the PC ([ADR 0008](decisions/0008-self-contained-release-and-no-disk-writes.md)):
+the desktop app, `adb` (pinned), the companion APK, and the virtual camera component. Codecs come from the OS (Linux bundles FFmpeg in the AppImage).
+
 ## 7. Errors users will hit (and what we say)
 | Cause | Detection | Message |
 |---|---|---|
@@ -160,6 +172,8 @@ Rules:
 | Android 10 Wi-Fi mode lost after phone reboot | remembered IP refuses on 5555 | "Phone restarted — plug in USB once and click **Enable Wi-Fi mode**." |
 | Another adb version running | adb server version mismatch | "Another adb (e.g. Android Studio) is running…" and an option to reuse it |
 | Windows 10 | OS build < 22000 | "Virtual camera needs Windows 11." |
+| Windows "N" edition | Media Foundation missing | "Install the free Media Feature Pack from Windows Settings → Optional features." |
+| Low disk while recording | free space < 1 GB | "Recording stopped: disk almost full. Saved to …" |
 
 ## 8. Security and privacy
 - Everything stays local: adb over USB, or the LAN (Wireless debugging with TLS pairing on Android 11+; `adb tcpip` on Android 10).
@@ -168,7 +182,7 @@ Rules:
 - The APK signing key is never committed.
 - The adb RSA key stays in the user's standard adb key location. We don't copy or upload it.
 - The shared memory section's ACL allows only the current user and the camera service.
-- No telemetry. Logs are local (`<data dir>/logs`) and reachable via tray → *Open logs*.
+- No telemetry. Logs are local text (`<data dir>/logs`), rotated and capped at 5 MB, and reachable via tray → *Open logs*. Video frames are never logged.
 
 ## 9. Testing strategy
 - **Unit:** state machine transitions, packet demuxer, settings, backoff. All use fakes for adb and vcam.

@@ -3,13 +3,15 @@
 > Commands below are the **planned** setup. Update this file when the scaffold (Roadmap M1) lands.
 
 ## Prerequisites
+These are for **developers only**. End users install just the release, which bundles everything ([ADR 0008](decisions/0008-self-contained-release-and-no-disk-writes.md)).
+
 | Tool | Why |
 |---|---|
 | Rust (stable, via rustup) | App and crates |
 | Node.js LTS + pnpm | UI (Svelte) build |
 | Tauri v2 prerequisites | WebView2 (Windows), webkit2gtk (Linux) |
 | Visual Studio 2022 Build Tools + Windows SDK | C++ camera DLL, Media Foundation headers |
-| FFmpeg dev libraries | H.264 decoding |
+| FFmpeg dev libraries (Linux only) | H.264 decoding on Linux. Windows and macOS use built-in OS codecs. |
 | JDK 17 + Android SDK (Android Studio or command-line tools) | Companion app (`android/`) |
 | An Android 10+ phone with Developer options enabled | Testing (the reference device is Android 10) |
 
@@ -38,7 +40,8 @@ Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded
 ## Conventions
 - **Crate boundaries are the architecture.** `core` depends on traits, not on OS code. If you need OS code in `core`, add a trait instead.
 - **Errors:** `thiserror` in libraries, `anyhow` only in the app binary. User-facing messages are written in `core`, not in the UI.
-- **Logging:** `tracing`. Use `info` for state changes, `debug` for protocol detail, and never log frame data.
+- **Logging:** `tracing`. Use `info` for state changes, `debug` for protocol detail, and never log frame data. Rotate logs, capped at 5 MB.
+- **Disk:** only the `Recorder` may write video. Streaming code and spikes must never write video files.
 - **Async:** tokio for I/O; CPU-heavy work (decode, copy) on dedicated threads.
 - **Versions:** third-party versions and hashes live in `third_party/versions.toml`, the single place to bump them.
 - **Desktop ↔ phone protocol:** defined in `docs/platforms/android.md`. Change both sides in the same PR and bump `PROTOCOL_VERSION`.

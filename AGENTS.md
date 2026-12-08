@@ -34,8 +34,9 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 4. Never enable `adb tcpip` or pair a device without an explicit user action.
 5. Every phone feature must work on **Android 10** (API 29). Guard newer APIs with version checks.
 6. Never commit secrets: keystores, `local.properties`, `.env`.
-7. Behavior or architecture change → update the matching doc in the same change. Significant choice → add an ADR.
-8. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`).
+7. No video to disk except in user-started Recording mode. The release must be self-contained, with no extra installs (ADR 0008).
+8. Behavior or architecture change → update the matching doc in the same change. Significant choice → add an ADR.
+9. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`).
 
 ## Status
 Planning phase — docs only, no code yet. Next step: Phase 0 spikes in `docs/ROADMAP.md`.

@@ -65,7 +65,13 @@ The producer writes into a buffer that isn't `latest`, then atomically publishes
 - Uninstaller: `regsvr32 /u`, delete files.
 - The app itself always runs unelevated.
 
+## Decode and record with built-in Windows components
+- **Decode:** Media Foundation H.264 decoder MFT (hardware via DXVA/D3D11), output NV12. No FFmpeg.
+- **Record:** `IMFSinkWriter` to `.mp4` with the H.264 stream passed through (no re-encode). Used only in Recording mode.
+- **USB:** adb uses Windows' built-in WinUSB driver, which most modern phones bind to automatically. The Android 10 test phone works over USB.
+
 ## Windows-specific gotchas
+- **Windows N editions** have no Media Foundation until the free *Media Feature Pack* is installed. Detect it and explain this.
 - Some apps cache the camera list at launch. Tell users to restart the app if the camera doesn't appear.
 - Windows camera privacy settings (*Settings → Privacy → Camera*) apply to virtual cameras too.
 - Antivirus may flag new unsigned DLLs. Code signing is strongly recommended for M7.

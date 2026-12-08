@@ -29,10 +29,15 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 3. First time only: the user pairs, either by scanning a QR code the app shows or by typing the 6-digit pairing code.
 4. User clicks **Connect**. Later sessions reconnect without pairing.
 
-### 3. Background use
+### 3. Recording (optional)
+1. While connected, the user clicks **Record** in the window or tray menu.
+2. The tray icon shows a red dot. Video is saved as `.mp4` to the Videos folder.
+3. **Stop recording** finishes the file. Recording never starts on its own.
+
+### 4. Background use
 - Closing the window hides it to the tray; the camera keeps working.
 - The tray icon and tooltip always show the current status.
-- The tray menu offers: Show window, Connect/Disconnect, Front/Back camera, Start at login, Quit.
+- The tray menu offers: Show window, Connect/Disconnect, Front/Back camera, Record/Stop recording, Start at login, Quit.
 
 ## Functional requirements
 | ID | Requirement | Phase |
@@ -53,13 +58,15 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F12 | Turn on the phone camera only while an app is actually using the webcam | 1.x |
 | F13 | Live preview in the app window | later |
 | F14 | Phone microphone as a virtual mic | out of scope for now |
+| F15 | **Recording mode**: user-started MP4 recording (no re-encode); the only feature that writes video to disk | 1 |
 
 ## Non-functional requirements
 - **Latency:** < 150 ms glass-to-glass over USB; < 250 ms over good Wi-Fi.
 - **Resource use:** < 10% CPU on a mid-range laptop at 1080p30 with hardware decoding.
 - **Reliability:** 1-hour call with no drops on USB; survives a brief Wi-Fi blip through auto-reconnect.
 - **Privacy:** no telemetry, no cloud. Video never leaves the local machine or network.
-- **Install:** one installer. Admin rights are needed once at install (to register the camera component), never at runtime.
+- **Install:** one installer containing **everything**: adb, the companion APK and the camera component. The user installs **no other app** on the PC. Admin rights are needed once at install (to register the camera component), never at runtime.
+- **Disk:** streaming writes **no video to disk**. Only Recording mode (F15) does. Logs are capped at 5 MB.
 
 ## Out of scope (for now)
 - iPhone support (iOS has no adb equivalent)

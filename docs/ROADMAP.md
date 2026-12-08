@@ -6,7 +6,7 @@ Tick boxes as work lands so humans and agents can see progress at a glance.
 ## Phase 0 — Spikes (prove the risky parts first)
 Throwaway code goes in `spikes/`. The goal is to learn, not to polish. Write findings back into the docs.
 
-- [ ] **S1 — Phone camera over adb (Android 10).** A minimal companion app (Camera2 → MediaCodec → local socket), installed with `adb install -g`, started with `am start`, read through `adb forward`. Save to `out.h264`; it plays in VLC/ffplay.
+- [ ] **S1 — Phone camera over adb (Android 10).** A minimal companion app (Camera2 → MediaCodec → local socket), installed with `adb install -g`, started with `am start`, read through `adb forward`. Verify **in memory** (decode and print resolution and fps, or show the frames live in a window). Write no video files.
 - [ ] **S1b — Foreground-service rules.** Start the camera with the phone locked and unlocked on Android 10, 12 and 14+ (emulators are fine for 12/14). Record what works in [platforms/android.md](platforms/android.md).
 - [ ] **S2 — Windows virtual camera.** A minimal media source DLL + `MFCreateVirtualCamera` shows a test pattern in the Windows Camera app and in Teams/Zoom.
 - [ ] **S3 — Frames into the camera.** A separate process writes frames to shared memory and the S2 camera displays them. Confirm the ACL / `Global\` namespace approach (see [ADR 0004](decisions/0004-shared-memory-frame-transport.md)).
@@ -46,16 +46,23 @@ Exit: all of the above work on one Windows 11 machine with the **Android 10** te
 - [ ] Close-to-tray, restore from the tray, single instance, start at login (opt-in).
 - [ ] Tray menu: Show, Connect/Disconnect, Front/Back, Start at login, Open logs, Quit.
 
+### M5b — Recording mode
+- [ ] Record / Stop recording in the window and tray; red-dot tray indicator.
+- [ ] MP4 via the OS muxer, no re-encode; file plays in the default player.
+- [ ] Auto-stop on low disk (< 1 GB) or disconnect; the file is always finalized.
+- [ ] Verified: a 1-hour stream with recording **off** writes no video to disk.
+
 ### M6 — Reliability
 - [ ] Auto-reconnect on cable replug, Wi-Fi drop, and PC sleep/resume.
 - [ ] Clear error messages for every cause in ARCHITECTURE §7.
 - [ ] 1-hour soak with no leaks and no drops on USB.
 
 ### M7 — Ship
-- [ ] Installer (Tauri bundler, NSIS or WiX) that registers the camera DLL (one-time admin) and unregisters it on uninstall.
+- [ ] Installer (Tauri bundler, NSIS or WiX) that contains **everything** (app, adb, companion APK, camera DLL), registers the camera DLL (one-time admin), and unregisters it on uninstall.
+- [ ] Tested on a **clean Windows 11 VM with nothing else installed**: install → connect phone → camera works.
 - [ ] Code-signed binaries (if a certificate is available); release APK signed with a key kept out of the repo.
 - [ ] User guide: enabling Developer options, USB debugging, Wi-Fi mode (Android 10) and Wireless debugging (11+), "Install via USB" on Xiaomi/Oppo/Vivo.
-- [ ] Third-party licenses (adb, FFmpeg LGPL) included.
+- [ ] Third-party licenses (adb) included; FFmpeg LGPL notice in Linux builds.
 
 ### M1.x — Nice to have
 - [ ] On-demand camera: the phone camera runs only while an app uses the webcam (F12).
@@ -75,5 +82,6 @@ Exit: all of the above work on one Windows 11 machine with the **Android 10** te
 
 ## Later / maybe
 - Companion app on the Play Store as an extra install channel
+- Opt-in "no-install mode": screen-capture the phone's built-in camera app (lower quality, screen must stay on; see ADR 0006)
 - Phone microphone as a virtual mic
 - Multiple phones at once (multiple virtual cameras)

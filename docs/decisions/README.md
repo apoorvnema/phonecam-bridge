@@ -12,6 +12,7 @@ They explain *why* the code looks the way it does, so nobody has to re-argue set
 | [0005](0005-device-discovery.md) | Discover devices via adb track-devices + mDNS | Accepted (extended by 0007) |
 | [0006](0006-companion-android-app.md) | Companion Android app, auto-installed over adb (Android 10+) | Accepted |
 | [0007](0007-wifi-on-android-10.md) | Wi-Fi on Android 10 via `adb tcpip` set up over USB | Accepted |
+| [0008](0008-self-contained-release-and-no-disk-writes.md) | Self-contained release, OS built-in codecs, no disk writes unless recording | Accepted |
 
 ## Writing a new ADR
 Copy [template.md](template.md) to `NNNN-short-title.md` with the next number. Keep it under one page.

@@ -6,6 +6,8 @@ Use your Android phone as a webcam on your computer — over a USB cable or Wi-F
 - **Works on Android 10 and newer.**
 - **Shows up as a real camera.** Zoom, Teams, Meet, OBS and the Windows Camera app can pick it like any webcam. You don't install any third-party driver.
 - **Lives in the system tray.** Close the window and it keeps running. The tray icon shows whether the phone is connected.
+- **One installer, nothing else to install.** adb and everything else ships inside the release.
+- **No disk usage while streaming.** Video is saved only when you press **Record**.
 
 > **Status:** planning. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -32,4 +34,4 @@ The app finds your phone over USB or on your Wi-Fi network using adb. When you c
 | [AGENTS.md](AGENTS.md) | Short orientation for AI coding agents |
 
 ## License
-[MIT](LICENSE). Bundled third-party components (adb, FFmpeg) keep their own licenses.
+[MIT](LICENSE). Bundled third-party components (adb; FFmpeg in Linux builds) keep their own licenses.
