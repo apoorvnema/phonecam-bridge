@@ -39,4 +39,5 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 9. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`).
 
 ## Status
-Planning phase — docs only, no code yet. Next step: Phase 0 spikes in `docs/ROADMAP.md`.
+Phase 0. Done: S1 (companion app streams 720p30 on Android 10). In repo: `android/`, `crates/{adb,stream,cli}`.
+Next: S2/S3 (Windows virtual camera). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.

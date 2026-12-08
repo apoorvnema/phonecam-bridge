@@ -1,0 +1,10 @@
+[package]
+name = "phonecam-adb"
+description = "Thin, typed wrapper around the adb command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true

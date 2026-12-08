@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhoneCam Bridge</string>
+    <string name="channel_name">Camera streaming</string>
+    <string name="notif_title">PhoneCam Bridge is using the camera</string>
+    <string name="notif_waiting">Waiting for your computer…</string>
+    <string name="notif_streaming">Streaming to your computer</string>
+    <string name="notif_stop">Stop</string>
+    <string name="info_text">PhoneCam Bridge companion\n\nThis app is controlled from the PhoneCam Bridge desktop app.\nConnect your phone over USB or Wi-Fi and click Connect on your computer.\n\nThe camera is only used while your computer is streaming, and a notification is always shown.</string>
+</resources>

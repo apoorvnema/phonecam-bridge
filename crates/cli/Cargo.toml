@@ -1,0 +1,18 @@
+[package]
+name = "phonecam-cli"
+description = "Developer tool: list devices and test the phone camera stream (in memory, no files)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "phonecam-cli"
+path = "src/main.rs"
+
+[dependencies]
+phonecam-adb.workspace = true
+phonecam-stream.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

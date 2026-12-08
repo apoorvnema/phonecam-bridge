@@ -1,6 +1,24 @@
 # Development
 
-> Commands below are the **planned** setup. Update this file when the scaffold (Roadmap M1) lands.
+> **Works today:** the companion app (`android/`), the Rust crates `adb` and `stream`, and the dev CLI (`crates/cli`). The Tauri app, `core` and `vcam` are still planned (Roadmap M1+).
+
+## Try it now (Phase 0)
+```sh
+# 1. Build the companion app (the Gradle wrapper downloads Gradle itself; no install needed)
+cd android && ./gradlew assembleDebug testDebugUnitTest && cd ..
+
+# 2. Stream the phone camera for 10 s and print stats (nothing is saved to disk)
+cargo run -p phonecam-cli -- devices
+cargo run -p phonecam-cli -- stream --size 1280x720 --fps 30 --seconds 10
+cargo run -p phonecam-cli -- stream --switch      # also tests live front/back switching
+```
+`stream` installs or updates the companion app automatically (from `android/app/build/outputs/apk/debug/`).
+It uses `adb` from `PHONECAM_ADB`, then `third_party/adb/`, then `PATH`.
+
+### Windows gotchas for developers
+- **Run cargo from PowerShell or a "Developer PowerShell for VS", not Git Bash.** Git Bash's `/usr/bin/link` shadows the MSVC `link.exe`, and the Rust build fails with `link: extra operand`.
+- **Git Bash rewrites `/data/...` paths** in `adb shell` arguments. Prefix commands with `MSYS_NO_PATHCONV=1`.
+- `android/gradle.properties` forces IPv4 for the Gradle wrapper download, because some networks time out on IPv6.
 
 ## Prerequisites
 These are for **developers only**. End users install just the release, which bundles everything ([ADR 0008](decisions/0008-self-contained-release-and-no-disk-writes.md)).
@@ -10,12 +28,12 @@ These are for **developers only**. End users install just the release, which bun
 | Rust (stable, via rustup) | App and crates |
 | Node.js LTS + pnpm | UI (Svelte) build |
 | Tauri v2 prerequisites | WebView2 (Windows), webkit2gtk (Linux) |
-| Visual Studio 2022 Build Tools + Windows SDK | C++ camera DLL, Media Foundation headers |
+| Visual Studio 2022 Build Tools ("Desktop development with C++") + Windows SDK | MSVC linker for Rust; C++ camera DLL; Media Foundation headers. Install: `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
 | FFmpeg dev libraries (Linux only) | H.264 decoding on Linux. Windows and macOS use built-in OS codecs. |
-| JDK 17 + Android SDK (Android Studio or command-line tools) | Companion app (`android/`) |
+| JDK 17 + Android SDK (`ANDROID_HOME` set; platform 35) | Companion app (`android/`). Gradle comes from the wrapper. |
 | An Android 10+ phone with Developer options enabled | Testing (the reference device is Android 10) |
 
-## First run (planned)
+## Full app (planned, M1+)
 ```sh
 scripts/fetch-third-party      # downloads pinned adb into third_party/
 (cd android && ./gradlew assembleDebug)   # companion APK, bundled by the desktop build
@@ -34,7 +52,7 @@ cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
-Android: `cd android && ./gradlew test lint`.
+Android: `cd android && ./gradlew testDebugUnitTest lint`.
 Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded stream fixtures.
 
 ## Conventions

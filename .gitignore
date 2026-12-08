@@ -31,3 +31,4 @@ android/captures/
 *.jks
 *.keystore
 keystore.properties
+android/.kotlin/

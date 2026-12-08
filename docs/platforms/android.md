@@ -75,6 +75,25 @@ Rules:
 | Xiaomi / Oppo / Vivo | `adb install` is blocked unless "Install via USB" is on; Play Protect may ask to scan | Detect `INSTALL_FAILED_USER_RESTRICTED` and show how to enable it |
 | Aggressive OEM battery savers | They may kill the service | Ask the user to exempt the app from battery optimization (link to settings) |
 
+## Security
+- `CameraService` only accepts socket clients whose peer uid is **2000 (shell, i.e. adb) or 0 (root)**. Other apps on the phone can connect to the abstract socket, but they are refused.
+- `StartActivity` is exported, because `am start` from the shell needs that. Starting it only shows the notification and opens the socket; no camera is used until an adb client sends `StartVideo`.
+- One desktop session per service start. When the desktop disconnects, the service stops and releases the camera and notification.
+
+## S1 results (Android 10)
+Reference device: an Android 10 / API 29 phone. Tested 2026-12-08.
+| Check | Result |
+|---|---|
+| `adb install -r -g` | Works with no phone prompts. `CAMERA: granted=true`. |
+| Cameras reported | `0` back (sensor 90°), `1` front (sensor 270°). Sizes up to 1920×1080; fps 15/20/24/30. |
+| 1280×720 @ 30 | Steady **30.0 fps**, about 5.7 Mbit/s, keyframe every 2 s. SPS/PPS arrive in the first config packet. |
+| Time to first frame | 0.38 s warm, 1.6 s cold (first launch after install) |
+| `SwitchCamera` | Works live; a new `StreamInfo` (rotation 270) is followed by fresh SPS/PPS. |
+| Disconnect | Service stops itself; camera and notification released |
+| AE fps ranges | `[15,15] [20,20] [24,24] [7,30] [30,30]`. We pick the fixed `[30,30]`. |
+
+Note: frames arrive in **sensor orientation** (landscape for these sensors), and `rotation` tells the desktop how the sensor is mounted. The front camera also needs a horizontal mirror for a natural "selfie" view; the desktop handles that.
+
 ## Release signing
 - Release APKs are signed with a keystore that is **never committed**. It lives outside the repo or in CI secrets.
 - The desktop installer bundles the signed APK. `versionCode` must increase with each desktop release that changes the app.
