@@ -8,7 +8,7 @@ They explain *why* the code looks the way it does, so nobody has to re-argue set
 | [0001](0001-use-scrcpy-server-on-phone.md) | Use scrcpy-server on the phone (no companion app) | Superseded by 0006 |
 | [0002](0002-rust-and-tauri-desktop-app.md) | Rust + Tauri v2 for the desktop app | Accepted |
 | [0003](0003-windows-media-foundation-virtual-camera.md) | Windows: Media Foundation virtual camera | Accepted |
-| [0004](0004-shared-memory-frame-transport.md) | Shared memory between app and camera source | Accepted (verify in S3) |
+| [0004](0004-shared-memory-frame-transport.md) | Shared memory between app and camera source | Accepted (verified in S3) |
 | [0005](0005-device-discovery.md) | Discover devices via adb track-devices + mDNS | Accepted (extended by 0007) |
 | [0006](0006-companion-android-app.md) | Companion Android app, auto-installed over adb (Android 10+) | Accepted |
 | [0007](0007-wifi-on-android-10.md) | Wi-Fi on Android 10 via `adb tcpip` set up over USB | Accepted |

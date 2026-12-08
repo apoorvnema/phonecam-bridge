@@ -8,8 +8,8 @@ Throwaway code goes in `spikes/`. The goal is to learn, not to polish. Write fin
 
 - [x] **S1 — Phone camera over adb (Android 10).** ✅ 2026-12-08 on the Android 10 test phone: 1280×720 H.264 at a steady **30.0 fps**, about 5.7 Mbit/s, first frame 0.4 s after connect (1.6 s cold). Live front/back switch works. Findings are in [platforms/android.md](platforms/android.md#s1-results-android-10). A minimal companion app (Camera2 → MediaCodec → local socket), installed with `adb install -g`, started with `am start`, read through `adb forward`. Verify **in memory** (decode and print resolution and fps, or show the frames live in a window). Write no video files.
 - [ ] **S1b — Foreground-service rules.** Start the camera with the phone locked and unlocked on Android 10, 12 and 14+ (emulators are fine for 12/14). Record what works in [platforms/android.md](platforms/android.md).
-- [ ] **S2 — Windows virtual camera.** A minimal media source DLL + `MFCreateVirtualCamera` shows a test pattern in the Windows Camera app and in Teams/Zoom.
-- [ ] **S3 — Frames into the camera.** A separate process writes frames to shared memory and the S2 camera displays them. Confirm the ACL / `Global\` namespace approach (see [ADR 0004](decisions/0004-shared-memory-frame-transport.md)).
+- [x] **S2 — Windows virtual camera.** ✅ 2026-12-08: registered via `MFCreateVirtualCamera`, loaded by Frame Server, placeholder at 30 fps. Verified with an automated Source Reader probe; still to check by eye in Teams/Zoom.
+- [x] **S3 — Frames into the camera.** ✅ 2026-12-08: the app feeds NV12 through shared memory and 97% of frames reach the app (the rest are the placeholder before the first push), at 720p and 1080p. The DLL creates the `Global\` section. Details in [platforms/windows.md](platforms/windows.md#s2--s3-results).
 - [ ] **S4 — Discovery.** List USB devices via `track-devices`. On Android 10: `adb tcpip` → unplug → `adb connect ip:5555` → stream works. On 11+ (if available): mDNS + pairing.
 
 Exit: all of the above work on one Windows 11 machine with the **Android 10** test phone.

@@ -35,30 +35,63 @@ sequenceDiagram
 | Formats | NV12 1280×720@30, 1920×1080@30 | NV12 is native; avoids conversions |
 
 ## The media source DLL (`native/windows-vcam`, C++)
-- Implements `IMFMediaSourceEx`, `IMFMediaStream2`, `IKsControl` (stub) and `IMFGetService`. It is modeled on Microsoft's virtual camera sample and the open-source *VCamSample*.
-- Runs **inside the Frame Server process**, not in our app. Hence the shared memory ([ADR 0004](../decisions/0004-shared-memory-frame-transport.md)).
-- If no fresh frame has arrived for more than 1 s, it serves the embedded placeholder image.
-- Writes `consumer_active = 1` into the shared header while streaming.
+| File | Role |
+|---|---|
+| `dllmain.cpp` | COM exports, `regsvr32` registration (HKLM), the `IMFActivate` Frame Server creates, diagnostics log |
+| `MediaSource.*` | `IMFMediaSourceEx` + `IMFGetService` + `IKsControl` (stub) + `IMFSampleAllocatorControl`. Live source with one stream, NV12 **1280×720** (default) or **1920×1080** at 30 fps |
+| `MediaStream.*` | `IMFMediaStream2`: one sample per `RequestSample`, **paced to 30 fps**, filled from shared memory or the placeholder |
+| `FrameChannel.*` | Creates and reads the shared section; draws the placeholder (dark slate with a sweeping bar) |
+| `SharedFrames.h` | The shared-memory contract (mirrored in `crates/vcam/src/shared.rs`) |
+
+- Runs **inside the Frame Server service process** (LocalService), not in our app. Hence the shared memory ([ADR 0004](../decisions/0004-shared-memory-frame-transport.md)).
+- Uses **Frame Server's sample allocator** (`IMFSampleAllocatorControl`) and falls back to its own.
+- Static C runtime: it depends only on system DLLs (`mfplat`, `advapi32`, `ole32`, `shell32`, `kernel32`).
 - Keep it **small and dumb**: no networking, no decoding, no adb. All logic stays in Rust.
+- Windows shows it to apps as **"PhoneCam Bridge (Windows Virtual Camera)"**; it adds the suffix itself.
 
 ## Shared memory contract (v1)
-Name: `Global\PhoneCamBridge.Frames.v1` plus event `Global\PhoneCamBridge.FrameReady.v1`.
+Name: `Global\PhoneCamBridge.Frames.v1`. Size: 64-byte header + 3 × 3,110,400 bytes (1080p NV12).
 
-| Offset | Field | Notes |
-|---|---|---|
-| 0 | `magic` u32 = `'PCBR'` | sanity check |
-| 4 | `version` u32 = 1 | bump on any layout change |
-| 8 | `width`, `height` u32 | current frame size |
-| 16 | `format` u32 (1 = NV12) | |
-| 20 | `latest` u32 | index (0..2) of the newest complete buffer |
-| 24 | `seq` u64 | increments per frame |
-| 32 | `producer_heartbeat_ms` u64 | app's last write time |
-| 40 | `consumer_active` u32 | set by the DLL |
-| 64 | 3 × frame buffers | triple buffering, each sized for max 1920×1080 NV12 |
+| Offset | Field | Written by | Notes |
+|---|---|---|---|
+| 0 | `magic` u32 = `"PCBR"` | DLL | set when the DLL creates the section |
+| 4 | `version` u32 = 1 | DLL | bump on any layout change |
+| 8 / 12 | `width` / `height` u32 | app | size of the published frame |
+| 16 | `format` u32 (1 = NV12) | app | tightly packed: Y plane, then interleaved UV |
+| 20 | `latest` u32 | app | index (0..2) of the newest complete buffer |
+| 24 | `seq` u64 | app | frames published so far |
+| 32 | `producer_heartbeat_ms` u64 | app | `GetTickCount64()` at the last publish |
+| 40 | `consumer_active` u32 | DLL | 1 while an app streams the camera |
+| 44 / 48 | `consumer_width` / `consumer_height` u32 | DLL | the size the app asked for; the producer sends frames at this size |
+| 64 | 3 × frame buffers | app | triple buffering |
 
-The producer writes into a buffer that isn't `latest`, then atomically publishes `latest` and signals the event. The consumer always reads `latest`. Neither side blocks the other.
+- **Producer (app):** writes into buffer `(latest + 1) % 3`, then publishes `latest`, `seq` and the heartbeat with release ordering.
+- **Consumer (DLL):** on each `RequestSample`, copies `latest` if the heartbeat is under 1 s old and the size matches the stream. Otherwise it draws the placeholder. If `seq` advanced by 2 or more during the copy, the frame is discarded.
+- No events or locks: neither side ever waits for the other.
+- **Who creates it (verified in S3):** the **DLL** creates the section, because Frame Server holds `SeCreateGlobalPrivilege` and a normal user process doesn't. The app opens it and retries until it exists, which is once an app has opened the camera. DACL: `SY`, `LS`, `BA` and `IU` (interactive users).
 
-**To verify in spike S3:** whether the Frame Server side must create the `Global\` objects (services hold `SeCreateGlobalPrivilege`; normal user processes may not) with a DACL granting the interactive user write access. The current plan is that the **DLL creates** the section and the app **opens** it, retrying until it exists.
+## S2 / S3 results
+Tested 2026-12-08 on Windows 11 build 26300 with `phonecam-cli vcam` (host) + `phonecam-cli vcam-probe` (opens the camera through a Source Reader, like apps do):
+| Check | Result |
+|---|---|
+| Camera registered by `MFCreateVirtualCamera` (session lifetime, current user, no admin) | ✅ listed as "PhoneCam Bridge (Windows Virtual Camera)"; removed when the host exits |
+| Frame Server loads the DLL and starts the stream | ✅ uses Frame Server's allocator |
+| S2: no producer | ✅ 60/60 frames are the placeholder, **30.3 fps** |
+| S3: producer feeding a test pattern, 720p | ✅ 88/90 frames from our process (the first 2 are the placeholder until the host notices the app) |
+| S3: 1080p request | ✅ 56/60 frames from our process; the host saw the size change through `consumer_width/height` |
+| Pacing | Before the fix, the source served ~760 fps on demand. `RequestSample` now waits for each 1/30 s slot. |
+
+## Developer workflow
+```powershell
+cmake -S native/windows-vcam -B native/windows-vcam/build -G "Visual Studio 17 2022" -A x64
+cmake --build native/windows-vcam/build --config Release
+scripts/dev-register-vcam.ps1                    # UAC prompt; copies to Program Files, regsvr32, enables log
+cargo run -p phonecam-cli -- vcam --seconds 120  # camera exists while this runs; open the Camera app
+cargo run -p phonecam-cli -- vcam-probe          # automated check (run while `vcam` is running)
+```
+- **Frame Server keeps the DLL loaded.** The register script stops the `FrameServer` service before replacing the file. Re-run it after every DLL rebuild.
+- Diagnostics: `%ProgramData%\PhoneCamBridge\logs\vcam.log` (only written if that folder exists, capped at 1 MB). Undo everything with `scripts/dev-register-vcam.ps1 -Unregister`.
+- `cmake` ships with the VS Build Tools: `…\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`.
 
 ## Install / uninstall
 - Installer (admin, once): copy the DLL to `Program Files`, run `regsvr32` (HKLM COM registration, so the Frame Server can find the CLSID).

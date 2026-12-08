@@ -1,6 +1,6 @@
 # Development
 
-> **Works today:** the companion app (`android/`), the Rust crates `adb` and `stream`, and the dev CLI (`crates/cli`). The Tauri app, `core` and `vcam` are still planned (Roadmap M1+).
+> **Works today:** the companion app (`android/`), the Rust crates `adb`, `stream` and `vcam`, the Windows camera DLL (`native/windows-vcam`), and the dev CLI (`crates/cli`). The Tauri app and `core` are still planned (Roadmap M1+).
 
 ## Try it now (Phase 0)
 ```sh
@@ -11,6 +11,12 @@ cd android && ./gradlew assembleDebug testDebugUnitTest && cd ..
 cargo run -p phonecam-cli -- devices
 cargo run -p phonecam-cli -- stream --size 1280x720 --fps 30 --seconds 10
 cargo run -p phonecam-cli -- stream --switch      # also tests live front/back switching
+
+# 3. Windows virtual camera (build + register once per DLL change; UAC prompt)
+#    Full steps: docs/platforms/windows.md#developer-workflow
+scripts/dev-register-vcam.ps1
+cargo run -p phonecam-cli -- vcam --seconds 120   # "PhoneCam Bridge" exists while this runs
+cargo run -p phonecam-cli -- vcam-probe            # in a second terminal: automated check
 ```
 `stream` installs or updates the companion app automatically (from `android/app/build/outputs/apk/debug/`).
 It uses `adb` from `PHONECAM_ADB`, then `third_party/adb/`, then `PATH`.

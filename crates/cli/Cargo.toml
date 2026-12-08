@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 phonecam-adb.workspace = true
 phonecam-stream.workspace = true
+phonecam-vcam.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 tracing.workspace = true

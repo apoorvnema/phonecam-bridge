@@ -13,7 +13,7 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 | Anything, first time            | `docs/ARCHITECTURE.md`                 |
 | Scope / what to build next      | `docs/PRODUCT.md`, `docs/ROADMAP.md`   |
 | Build, run, test, code style    | `docs/DEVELOPMENT.md`                  |
-| OS-specific camera code         | `docs/platforms/<os>.md`               |
+| OS-specific camera code         | `docs/platforms/<os>.md` (Windows: rebuild → `scripts/dev-register-vcam.ps1`) |
 | Phone app or desktop↔phone protocol | `docs/platforms/android.md`        |
 | Why something is the way it is  | `docs/decisions/` (ADRs)               |
 
@@ -39,5 +39,5 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 9. Prefer small, reviewable changes. Before finishing, run `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (and `./gradlew test lint` for `android/`).
 
 ## Status
-Phase 0. Done: S1 (companion app streams 720p30 on Android 10). In repo: `android/`, `crates/{adb,stream,cli}`.
-Next: S2/S3 (Windows virtual camera). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.
+Phase 0. Done: S1 (phone → PC stream), S2/S3 (Windows virtual camera fed via shared memory).
+In repo: `android/`, `crates/{adb,stream,vcam,cli}`, `native/windows-vcam`. Next: S4, then M1 (scaffold). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.

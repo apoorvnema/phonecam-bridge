@@ -1,6 +1,6 @@
 # 0004 — Shared memory between app and camera source
 
-- **Status:** Accepted (to be verified in spike S3)
+- **Status:** Accepted. Verified in spike S3 (2026-12-08).
 - **Date:** 2026-12-08
 
 ## Context
@@ -8,7 +8,7 @@ On Windows, our camera DLL runs inside the **Frame Server** service (LocalServic
 
 ## Decision
 Use a **named shared-memory section** with a small header and **triple buffering**, plus a named event to signal new frames. The latest frame always wins and neither side blocks. The layout is versioned (`v1`); see [platforms/windows.md](../platforms/windows.md#shared-memory-contract-v1).
-The camera DLL creates the section with a DACL that lets the interactive user write; the app opens it. Spike S3 confirms this.
+The camera DLL creates the section with a DACL that lets the interactive user write; the app opens it. **Confirmed in S3.** No event object is needed: the DLL polls `latest` on each 30 fps `RequestSample`.
 
 ## Alternatives considered
 - **Named pipes / sockets** — extra copies and backpressure handling; fine for control, poor for 90 MB/s of frames.

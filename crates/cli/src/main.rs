@@ -48,6 +48,22 @@ enum Cmd {
         #[arg(long)]
         switch: bool,
     },
+    /// Register the "PhoneCam Bridge" virtual camera and feed it a moving test pattern (Windows).
+    /// The camera exists while this runs; open it in the Camera app, Teams, Zoom or OBS.
+    Vcam {
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+        /// Don't feed frames: apps then see the camera's built-in placeholder.
+        #[arg(long)]
+        no_feed: bool,
+    },
+    /// Open the virtual camera like an app would and report what it shows (Windows).
+    VcamProbe {
+        #[arg(long, default_value = "1280x720")]
+        size: String,
+        #[arg(long, default_value_t = 60)]
+        frames: u32,
+    },
 }
 
 const fn default_apk() -> &'static str {
@@ -94,6 +110,114 @@ fn main() -> Result<()> {
                 },
             )
         }
+        Cmd::Vcam { seconds, no_feed } => vcam::host(seconds, !no_feed),
+        Cmd::VcamProbe { size, frames } => {
+            let (w, h) = parse_size(&size)?;
+            vcam::probe(w, h, frames)
+        }
+    }
+}
+
+#[cfg(windows)]
+mod vcam {
+    use anyhow::{bail, Result};
+    use phonecam_vcam::pattern::{test_pattern, FEED_SIGNATURE};
+    use phonecam_vcam::shared::PLACEHOLDER_SIGNATURE;
+    use phonecam_vcam::win::{self, WindowsVirtualCamera};
+    use phonecam_vcam::{ConsumerState, Nv12Frame};
+    use std::time::{Duration, Instant};
+
+    pub fn host(seconds: u64, feed: bool) -> Result<()> {
+        let mut cam = WindowsVirtualCamera::start()?;
+        println!(
+            "Camera {:?} is available for {seconds}s{}. Open it in any camera app.",
+            win::FRIENDLY_NAME,
+            if feed {
+                " with a test pattern"
+            } else {
+                " (placeholder only)"
+            }
+        );
+        let start = Instant::now();
+        let frame_time = Duration::from_millis(33);
+        let (mut frame, mut pushed) = (0u64, 0u64);
+        let mut last: Option<ConsumerState> = None;
+        while start.elapsed() < Duration::from_secs(seconds) {
+            let tick = Instant::now();
+            let consumer = cam.consumer();
+            if consumer != last {
+                match consumer {
+                    None => println!("  waiting for an app to open the camera…"),
+                    Some(c) if c.active => {
+                        println!("  app is streaming at {}x{}", c.width, c.height)
+                    }
+                    Some(_) => println!("  app stopped streaming"),
+                }
+                last = consumer;
+            }
+            if let (true, Some(c)) = (feed, consumer) {
+                if c.active && c.width > 0 && c.height > 0 {
+                    let data = test_pattern(c.width, c.height, frame);
+                    if cam.push_frame(&Nv12Frame {
+                        width: c.width,
+                        height: c.height,
+                        data: &data,
+                    })? {
+                        pushed += 1;
+                    }
+                }
+            }
+            frame += 1;
+            std::thread::sleep(frame_time.saturating_sub(tick.elapsed()));
+        }
+        println!(
+            "Done: pushed {pushed} frames in {:.0}s. Removing the camera.",
+            start.elapsed().as_secs_f32()
+        );
+        Ok(())
+    }
+
+    pub fn probe(width: u32, height: u32, frames: u32) -> Result<()> {
+        let r = win::probe(win::FRIENDLY_NAME, width, height, frames)?;
+        println!("Video capture devices: {:?}", r.device_names);
+        println!(
+            "Opened {:?} at {}x{}",
+            win::FRIENDLY_NAME,
+            r.width,
+            r.height
+        );
+        let feed = r
+            .signatures
+            .iter()
+            .filter(|s| **s == FEED_SIGNATURE)
+            .count();
+        let placeholder = r
+            .signatures
+            .iter()
+            .filter(|s| **s == PLACEHOLDER_SIGNATURE)
+            .count();
+        let other = r.signatures.len() - feed - placeholder;
+        println!(
+            "Read {} frames in {:.2}s ({:.1} fps): {feed} test-pattern, {placeholder} placeholder, {other} unrecognized",
+            r.frames,
+            r.seconds,
+            r.frames as f64 / r.seconds.max(0.001)
+        );
+        if feed + placeholder == 0 {
+            bail!("frames arrived but none carried a known signature (format conversion in the pipeline?)");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod vcam {
+    use anyhow::{bail, Result};
+    pub fn host(_: u64, _: bool) -> Result<()> {
+        bail!("the virtual camera is Windows-only for now (Linux and macOS are phases 2 and 3)")
+    }
+    pub fn probe(_: u32, _: u32, _: u32) -> Result<()> {
+        host(0, false)
     }
 }
 
