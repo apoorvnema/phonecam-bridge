@@ -1,0 +1,23 @@
+# Rust
+target/
+# Node / UI
+node_modules/
+dist/
+# Third-party binaries (fetched by scripts/fetch-third-party)
+third_party/*
+!third_party/versions.toml
+# Native builds
+native/**/build/
+native/**/x64/
+*.dll
+*.pdb
+# Local / OS
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/settings.local.json
+spikes/**/out.*

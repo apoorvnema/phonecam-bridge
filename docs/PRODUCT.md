@@ -1,0 +1,61 @@
+# Product
+
+## Problem
+Phone cameras are much better than most laptop webcams. Existing "phone as webcam" tools usually make you install an app on the phone and a third-party driver on the PC, and some show ads or watermarks. We want a simple, open tool that needs neither.
+
+## Goal
+A small desktop app that lives in the system tray. It finds your Android phone (USB or Wi-Fi) and connects with one click. Your phone then shows up as a normal camera in every app on the computer.
+
+## Users
+- **Primary:** someone joining video calls who wants better video quality without buying a webcam.
+- **Secondary:** streamers and recorders using OBS who want a second camera angle.
+
+## Core user flows
+
+### 1. First-time USB connect
+1. User enables USB debugging on the phone and plugs it in.
+2. The app lists the phone as **Not connected**. The phone may show an "Allow USB debugging?" prompt, and the app tells the user to accept it.
+3. User clicks **Connect**. The status goes **Connecting → Connected**.
+4. User opens Teams or Zoom and picks the camera **"PhoneCam Bridge"**.
+
+### 2. Wireless connect (Android 11+)
+1. User turns on **Wireless debugging** on the phone, with the phone and PC on the same network.
+2. The app discovers the phone through mDNS and lists it.
+3. First time only: the user pairs, either by scanning a QR code the app shows or by typing the 6-digit pairing code.
+4. User clicks **Connect**. Later sessions reconnect without pairing.
+
+### 3. Background use
+- Closing the window hides it to the tray; the camera keeps working.
+- The tray icon and tooltip always show the current status.
+- The tray menu offers: Show window, Connect/Disconnect, Front/Back camera, Start at login, Quit.
+
+## Functional requirements
+| ID | Requirement | Phase |
+|---|---|---|
+| F1 | Detect USB-connected devices in real time (plug/unplug) | 1 |
+| F2 | Discover Wireless-debugging devices on the local network (mDNS) | 1 |
+| F3 | Pair new wireless devices (pairing code; QR code) | 1 |
+| F4 | Connect/disconnect a device; stream its camera | 1 |
+| F5 | Register an OS-level virtual camera that any app can use, without a third-party driver | 1 (Win) |
+| F6 | Tray icon with status: Not connected / Connecting / Connected / Reconnecting / Disconnected / Error | 1 |
+| F7 | Hide to tray and restore from tray; single instance | 1 |
+| F8 | Choose front/back camera and resolution (720p / 1080p) | 1 |
+| F9 | Auto-reconnect after Wi-Fi drop, cable replug, or PC sleep/resume | 1 |
+| F10 | Remember devices; optional auto-connect and start at login | 1 |
+| F11 | Show a "not connected" placeholder image in apps while the phone is away | 1 |
+| F12 | Turn on the phone camera only while an app is actually using the webcam | 1.x |
+| F13 | Live preview in the app window | later |
+| F14 | Phone microphone as a virtual mic | out of scope for now |
+
+## Non-functional requirements
+- **Latency:** < 150 ms glass-to-glass over USB; < 250 ms over good Wi-Fi.
+- **Resource use:** < 10% CPU on a mid-range laptop at 1080p30 with hardware decoding.
+- **Reliability:** 1-hour call with no drops on USB; survives a brief Wi-Fi blip through auto-reconnect.
+- **Privacy:** no telemetry, no cloud. Video never leaves the local machine or network.
+- **Install:** one installer. Admin rights are needed once at install (to register the camera component), never at runtime.
+
+## Out of scope (for now)
+- iPhone support (iOS has no adb equivalent)
+- Audio
+- Phones older than Android 12. Their camera can't be captured without a phone-side app; we may revisit this with an optional companion app.
+- Internet / remote (non-LAN) connections

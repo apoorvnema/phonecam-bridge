@@ -1,0 +1,16 @@
+# Architecture Decision Records (ADRs)
+
+An ADR is a short note recording **one important decision**: the context, the choice, and the consequences.
+They explain *why* the code looks the way it does, so nobody has to re-argue settled questions.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-use-scrcpy-server-on-phone.md) | Use scrcpy-server on the phone (no companion app) | Accepted |
+| [0002](0002-rust-and-tauri-desktop-app.md) | Rust + Tauri v2 for the desktop app | Accepted |
+| [0003](0003-windows-media-foundation-virtual-camera.md) | Windows: Media Foundation virtual camera | Accepted |
+| [0004](0004-shared-memory-frame-transport.md) | Shared memory between app and camera source | Accepted (verify in S3) |
+| [0005](0005-device-discovery.md) | Discover devices via adb track-devices + mDNS | Accepted |
+
+## Writing a new ADR
+Copy [template.md](template.md) to `NNNN-short-title.md` with the next number. Keep it under one page.
+Never edit an accepted ADR's decision. Write a new ADR that **supersedes** it and update both statuses.
