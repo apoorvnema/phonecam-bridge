@@ -33,13 +33,13 @@
 
 <style>
   .bar {
-    display: flex; flex-direction: column; gap: 4px; padding: 6px;
-    height: 100vh; box-sizing: border-box; background: #202124;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 0;
+    width: 100vw; height: 100vh; box-sizing: border-box; background: #202124;
   }
   button {
-    width: 40px; height: 40px; border: 0; border-radius: 8px; background: transparent;
-    color: #e8eaed; font-size: 18px; cursor: pointer; padding: 0;
+    width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent;
+    color: #e8eaed; font-size: 15px; cursor: pointer; padding: 0;
   }
   button:hover { background: #3c4043; }
-  .close { margin-top: auto; font-size: 15px; }
+  .close { margin-top: auto; font-size: 13px; }
 </style>

@@ -17,8 +17,8 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const TOOLBAR_WIDTH: f64 = 52.0;
-const TOOLBAR_HEIGHT: f64 = 392.0;
+const TOOLBAR_WIDTH: f64 = 40.0;
+const TOOLBAR_HEIGHT: f64 = 300.0;
 
 #[derive(Clone)]
 pub struct Screens {
@@ -210,6 +210,10 @@ fn open_toolbar(app: &AppHandle, serial: &str) -> tauri::Result<tauri::WebviewWi
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("Phone buttons")
         .inner_size(TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
+        // Pinning min = max size overrides Windows' default minimum window width (~136 px),
+        // which otherwise leaves an empty strip next to the buttons.
+        .min_inner_size(TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
+        .max_inner_size(TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
         .resizable(false)
         .decorations(false)
         .skip_taskbar(true)
