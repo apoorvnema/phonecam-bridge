@@ -61,6 +61,7 @@ export const enableWifi = (serial: string) => invoke<string>("enable_wifi", { se
 export const disableWifi = (addr: string) => invoke<void>("disable_wifi", { addr });
 export const addAddress = (addr: string) => invoke<string>("add_address", { addr });
 export const forget = (addr: string) => invoke<void>("forget", { addr });
+export const remember = (addr: string) => invoke<void>("remember", { addr });
 export const scanNetwork = () => invoke<string[]>("scan_network");
 export const wirelessServices = () => invoke<WirelessService[]>("wireless_services");
 export const pair = (addr: string, code: string) => invoke<void>("pair", { addr, code });

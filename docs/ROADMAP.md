@@ -29,9 +29,10 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 
 ### M2 — Devices
 - [x] Real-time device list via `adb track-devices` (plug/unplug, unauthorized, offline); a reconnect wait ends early when the phone reappears.
-- [x] **Android 10 Wi-Fi mode:** Use over Wi-Fi / Turn off Wi-Fi mode, remembered IPs auto-reconnect (every 15 s), manual IP entry, opt-in network scan (/24, port 5555). A USB session moves to Wi-Fi when the mode is turned on.
+- [x] **Fixed IP mode (`adb tcpip 5555`) for every Android version**, not only 10: "Use fixed IP (Wi-Fi)" works over USB or over a Wireless-debugging link; Turn off fixed IP, remembered IPs auto-reconnect (every 15 s), manual IP entry, opt-in network scan (/24, port 5555). A USB session moves to Wi-Fi when the mode is turned on.
 - [x] Android 11+ Wireless-debugging phones found with adb's built-in mDNS and listed in "Add a phone over Wi-Fi".
-- [x] Pair with a 6-digit code; pair with a QR code (generated locally).
+- [x] Pair with a 6-digit code (from the discovered list, or IP:port typed by hand, which needs no mDNS); pair with a QR code (generated locally; needs mDNS).
+- [x] Forget removes the phone from the list (drops its adb connection too); Remember for Wi-Fi phones connected some other way.
 - [x] Remembered devices and camera settings persist across restarts (`settings.json` in the app config folder).
 - [ ] **Live test still to do:** Wi-Fi mode on the Android 10 phone (Wi-Fi was off during testing), and mDNS pairing on an Android 11+ phone (none available). Unit tests cover the parsers.
 

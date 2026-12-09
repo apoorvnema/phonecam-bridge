@@ -104,6 +104,7 @@ cargo run -p phonecam-cli -- vcam-probe          # automated check (run while `v
 - **USB:** adb uses Windows' built-in WinUSB driver, which most modern phones bind to automatically. The Android 10 test phone works over USB.
 
 ## Windows-specific gotchas
+- **mDNS discovery (Android 11+ list and QR pairing) can be blocked by Windows Firewall.** Seen 2026-12-09: on a network set to *Public*, Block rules for `adb.exe` stop adb from receiving the phone's mDNS announcements, so `adb mdns services` stays empty. Pairing **with a code** (IP:port + code typed by the user) and connecting by IP don't need mDNS, so the UI always offers them. The app never changes firewall settings; users can set the network to Private instead.
 - **The camera can vanish while the app runs.** Seen 2026-12-09: after the PC slept, Windows stopped listing the session-lifetime camera, though the app kept running. `core` checks every 10 s (`VirtualCamera::is_listed`, a device enumeration) and registers a new camera if it's gone. Apps have to reopen the camera after that.
 - **Windows N editions** have no Media Foundation until the free *Media Feature Pack* is installed. Detect it and explain this.
 - Some apps cache the camera list at launch. Tell users to restart the app if the camera doesn't appear.

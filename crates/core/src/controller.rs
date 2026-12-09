@@ -359,9 +359,18 @@ impl Controller {
     /// Returns the new `ip:port`.
     pub fn enable_wifi(&self, usb_serial: &str) -> Result<String, String> {
         let device = self.shared.adb.device(usb_serial);
-        let ip = device.wifi_ip().map_err(|e| e.to_string())?.ok_or(
-            "The phone isn't on Wi-Fi. Turn Wi-Fi on, join the same network as this PC, and retry.",
-        )?;
+        // Works for any Android version and any current link: USB, or Wireless debugging (whose
+        // port changes every time; 5555 stays fixed until the phone restarts).
+        let ip = match device.wifi_ip().map_err(|e| e.to_string())? {
+            Some(ip) => ip,
+            None => match usb_serial.parse::<SocketAddr>().map(|a| a.ip()) {
+                Ok(std::net::IpAddr::V4(ip)) => ip,
+                _ => return Err(
+                    "The phone isn't on Wi-Fi. Turn Wi-Fi on, join the same network as this PC, and retry."
+                        .into(),
+                ),
+            },
+        };
         let addr = format!("{ip}:{WIFI_PORT}");
         let model = self.find_device(usb_serial).and_then(|d| d.model);
         device.tcpip(WIFI_PORT).map_err(|e| e.to_string())?;
@@ -413,8 +422,27 @@ impl Controller {
         Ok(addr)
     }
 
+    /// Stops reconnecting to a Wi-Fi phone and drops its current adb connection, so it leaves
+    /// the list. (A phone paired with Wireless debugging may come back by itself through mDNS
+    /// until it's unpaired on the phone: Wireless debugging → Paired devices → Forget.)
     pub fn forget(&self, addr: &str) {
+        if self.status().device.as_deref() == Some(addr) {
+            self.disconnect();
+        }
         self.shared.update_stored(|s| s.forget(addr));
+        if self
+            .find_device(addr)
+            .is_some_and(|d| d.transport == "wifi")
+        {
+            let _ = self.shared.adb.disconnect(addr);
+        }
+        self.shared.notify_devices();
+    }
+
+    /// Keeps reconnecting to a Wi-Fi phone that was connected some other way (e.g. `adb connect`).
+    pub fn remember(&self, addr: &str) {
+        let model = self.find_device(addr).and_then(|d| d.model);
+        self.shared.update_stored(|s| s.remember(addr, model));
     }
 
     /// Opt-in scan of this PC's /24 network for phones in Wi-Fi mode; connects and remembers them.
@@ -496,7 +524,8 @@ impl Controller {
             }
             std::thread::sleep(Duration::from_secs(1));
         }
-        Err("No phone scanned the code in time. Open Wireless debugging → Pair device with QR code, and try again.".into())
+        Err("No phone showed up for this QR code. If the phone did scan it, this PC isn't receiving its              network announcement (mDNS): Windows Firewall blocks adb on networks set to Public.              Use \"Pair with code\" instead (works without mDNS), or set this network to Private."
+            .into())
     }
 
     /// After pairing, adb usually connects by itself (mDNS); help it along for the same host.
@@ -813,6 +842,24 @@ mod tests {
         }]);
         let list = c.shared.device_infos();
         assert_eq!((list.len(), list[0].state.as_str()), (1, "ready"));
+    }
+
+    #[test]
+    fn forget_removes_a_remembered_phone_from_the_list() {
+        let c = Controller::new(
+            CoreConfig {
+                adb: Adb::with_path("adb-that-does-not-exist"),
+                apk: None,
+                settings_file: None,
+            },
+            Err("no camera in tests".into()),
+        );
+        c.shared
+            .update_stored(|s| s.remember("10.0.0.5:5555", None));
+        assert_eq!(c.shared.device_infos().len(), 1);
+        c.forget("10.0.0.5:5555");
+        assert!(c.shared.device_infos().is_empty());
+        assert!(c.shared.stored.lock().unwrap().known_wifi.is_empty());
     }
 
     struct VanishedCamera(Arc<AtomicBool>);

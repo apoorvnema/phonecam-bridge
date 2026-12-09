@@ -15,6 +15,8 @@
   let address = $state("");
   let services = $state<WirelessService[]>([]);
   let pairCode = $state<Record<string, string>>({});
+  let manualPairAddr = $state("");
+  let manualPairCode = $state("");
   let qr = $state<QrPairing | null>(null);
 
   const idle = $derived(canConnect(status.state));
@@ -172,27 +174,35 @@
             {#if d.transport === "wifi"}<span class="muted small">{d.serial}</span>{/if}
             {#if deviceHint(d)}<p class="warn small">{deviceHint(d)}</p>{/if}
             <div class="actions">
-              {#if d.transport === "usb" && d.state === "ready"}
+              {#if d.state === "ready" && !d.serial.endsWith(":5555")}
                 <button
                   class="link"
                   disabled={busy !== null}
-                  title="Android 10: lets this phone connect over Wi-Fi until it restarts"
+                  title="Switches adb on this phone to a fixed Wi-Fi address (port 5555) until it restarts. Works on any Android version; unplug afterwards."
                   onclick={() =>
                     run(`wifi:${d.serial}`, () => api.enableWifi(d.serial), (addr) =>
-                      `Wi-Fi mode is on (${addr}). You can unplug the cable.`)}
+                      `Fixed IP mode is on (${addr}). You can unplug the cable.`)}
                 >
-                  {busy === `wifi:${d.serial}` ? "Turning on Wi-Fi mode…" : "Use over Wi-Fi"}
+                  {busy === `wifi:${d.serial}` ? "Switching to fixed IP…" : "Use fixed IP (Wi-Fi)"}
                 </button>
               {/if}
-              {#if d.transport === "wifi" && d.remembered}
-                {#if d.serial.endsWith(":5555") && d.state === "ready"}
-                  <button
-                    class="link"
-                    disabled={busy !== null}
-                    onclick={() => run(`off:${d.serial}`, () => api.disableWifi(d.serial), () => "Wi-Fi mode is off.")}
-                  >Turn off Wi-Fi mode</button>
-                {/if}
-                <button class="link" onclick={() => api.forget(d.serial)}>Forget</button>
+              {#if d.serial.endsWith(":5555") && d.state === "ready" && d.remembered}
+                <button
+                  class="link"
+                  disabled={busy !== null}
+                  onclick={() => run(`off:${d.serial}`, () => api.disableWifi(d.serial), () => "Fixed IP mode is off.")}
+                >Turn off fixed IP</button>
+              {/if}
+              {#if d.transport === "wifi" && !d.remembered && d.state === "ready"}
+                <button class="link" onclick={() => api.remember(d.serial)}
+                  title="Reconnect to this phone automatically">Remember</button>
+              {/if}
+              {#if d.transport === "wifi"}
+                <button
+                  class="link"
+                  disabled={busy !== null}
+                  onclick={() => run(`forget:${d.serial}`, () => api.forget(d.serial), () => `Removed ${d.serial}.`)}
+                >{d.remembered ? "Forget" : "Remove"}</button>
               {/if}
             </div>
           </div>
@@ -216,16 +226,53 @@
     </button>
     {#if showAdd}
       <div class="add">
-        <h3>Android 11 and newer</h3>
+        <h3>Connect by IP address <span class="muted small">(any Android)</span></h3>
+        <div class="row">
+          <input class="grow" placeholder="192.168.1.23 or 192.168.1.23:41234" bind:value={address} />
+          <button
+            disabled={busy !== null || !address.trim()}
+            onclick={() => run("addr", () => api.addAddress(address), (a) => { address = ""; return `Connected to ${a}.`; })}
+            >Connect</button
+          >
+        </div>
         <p class="muted small">
-          On the phone: Developer options → <b>Wireless debugging</b> → on. Then pair once with a
-          code or QR code. Phones with Wireless debugging on appear here.
+          <b>Easiest, any version:</b> plug the phone in once and click <b>Use fixed IP (Wi-Fi)</b>
+          next to it; then it's reachable at its IP (port 5555) until it restarts.
+          <b>Android 11+ without a cable:</b> pair below once, then enter the IP address &amp; port
+          shown under Wireless debugging.
         </p>
+        <button
+          disabled={busy !== null}
+          title="Looks for phones in fixed IP mode on this PC's network (port 5555)"
+          onclick={() =>
+            run("scan", () => api.scanNetwork(), (found) =>
+              found.length ? `Found ${found.join(", ")}.` : "No phones in fixed IP mode found on this network.")}
+        >
+          {busy === "scan" ? "Scanning…" : "Scan this network"}
+        </button>
+
+        <h3>Pair with Wireless debugging <span class="muted small">(Android 11+)</span></h3>
+        <p class="muted small">
+          On the phone: Developer options → <b>Wireless debugging</b> → <b>Pair device with pairing
+          code</b>. Type the IP address &amp; port and the code it shows:
+        </p>
+        <div class="row">
+          <input class="grow" placeholder="IP:port, e.g. 192.168.1.23:37891" bind:value={manualPairAddr} />
+          <input class="code" placeholder="Code" maxlength="6" bind:value={manualPairCode} />
+          <button
+            disabled={busy !== null || !manualPairAddr.trim() || manualPairCode.trim().length !== 6}
+            onclick={() =>
+              run("pair-manual", () => api.pair(manualPairAddr.trim(), manualPairCode.trim()), () => {
+                manualPairCode = "";
+                return "Paired. Now connect with the IP address & port shown on the Wireless debugging screen.";
+              })}>Pair</button
+          >
+        </div>
         {#each services as s (s.name + s.addr)}
           <div class="row service">
             <span class="grow">{s.name} <span class="muted small">{s.addr}</span></span>
             {#if s.kind === "pairing"}
-              <input placeholder="6-digit code" maxlength="6" bind:value={pairCode[s.addr]} />
+              <input class="code" placeholder="Code" maxlength="6" bind:value={pairCode[s.addr]} />
               <button
                 disabled={busy !== null || (pairCode[s.addr] ?? "").length !== 6}
                 onclick={() => run(`pair:${s.addr}`, () => api.pair(s.addr, pairCode[s.addr]), () => "Paired.")}
@@ -235,8 +282,6 @@
               <span class="muted small">paired</span>
             {/if}
           </div>
-        {:else}
-          <p class="muted small">None found yet.</p>
         {/each}
         {#if qr}
           <div class="qr">
@@ -246,29 +291,10 @@
         {:else}
           <button disabled={busy !== null} onclick={startQr}>Pair with QR code</button>
         {/if}
-
-        <h3>Android 10</h3>
         <p class="muted small">
-          Android 10 has no Wireless debugging. Plug the phone in once and click <b>Use over Wi-Fi</b>
-          in the list above. That lasts until the phone restarts.
+          QR codes and the list above rely on network discovery (mDNS). If nothing shows up, Windows
+          Firewall may be blocking it on a Public network; pairing with a code works anyway.
         </p>
-        <div class="row">
-          <input class="grow" placeholder="Phone IP, e.g. 192.168.1.23" bind:value={address} />
-          <button
-            disabled={busy !== null || !address.trim()}
-            onclick={() => run("addr", () => api.addAddress(address), (a) => { address = ""; return `Added ${a}.`; })}
-            >Add</button
-          >
-        </div>
-        <button
-          disabled={busy !== null}
-          title="Looks for phones in Wi-Fi mode on this PC's network (port 5555)"
-          onclick={() =>
-            run("scan", () => api.scanNetwork(), (found) =>
-              found.length ? `Found ${found.join(", ")}.` : "No phones in Wi-Fi mode found on this network.")}
-        >
-          {busy === "scan" ? "Scanning…" : "Scan this network"}
-        </button>
       </div>
     {/if}
   </section>
@@ -326,6 +352,7 @@
     background: var(--card);
     color: var(--text);
   }
+  input.code { width: 72px; }
   .qr { background: #fff; color: #111; padding: 10px; border-radius: 8px; text-align: center; }
   .footer { font-size: 12px; text-align: center; }
 </style>

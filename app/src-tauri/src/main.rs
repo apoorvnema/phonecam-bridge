@@ -87,8 +87,13 @@ async fn add_address(state: State<'_, AppState>, addr: String) -> Result<String,
 }
 
 #[tauri::command]
-fn forget(state: State<'_, AppState>, addr: String) {
-    state.core.forget(&addr);
+async fn forget(state: State<'_, AppState>, addr: String) -> Result<(), String> {
+    blocking(&state, move |c| c.forget(&addr)).await
+}
+
+#[tauri::command]
+fn remember(state: State<'_, AppState>, addr: String) {
+    state.core.remember(&addr);
 }
 
 #[tauri::command]
@@ -143,6 +148,7 @@ fn main() {
             disable_wifi,
             add_address,
             forget,
+            remember,
             scan_network,
             wireless_services,
             pair,
