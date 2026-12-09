@@ -5,6 +5,7 @@
 
 #[cfg(all(windows, feature = "portable"))]
 mod portable;
+mod screen;
 
 use phonecam_adb::Adb;
 use phonecam_core::{
@@ -21,6 +22,7 @@ const TRAY_ID: &str = "main";
 
 struct AppState {
     core: Arc<Controller>,
+    screens: screen::Screens,
 }
 
 /// Runs a blocking core call (adb, network) off the UI thread.
@@ -99,6 +101,42 @@ fn remember(state: State<'_, AppState>, addr: String) {
 }
 
 #[tauri::command]
+fn screen_available(state: State<'_, AppState>) -> bool {
+    state.screens.available()
+}
+
+#[tauri::command]
+async fn show_screen(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    serial: String,
+    name: String,
+    toolbar: bool,
+) -> Result<(), String> {
+    let screens = state.screens.clone();
+    tauri::async_runtime::spawn_blocking(move || screens.show(&app, &serial, &name, toolbar))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn hide_screen(state: State<'_, AppState>, serial: String) {
+    state.screens.hide(&serial);
+}
+
+#[tauri::command]
+async fn press_button(
+    state: State<'_, AppState>,
+    serial: String,
+    key: String,
+) -> Result<(), String> {
+    let screens = state.screens.clone();
+    tauri::async_runtime::spawn_blocking(move || screens.press(&serial, &key))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn scan_network(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     blocking(&state, |c| c.scan_network()).await
 }
@@ -145,10 +183,17 @@ fn main() {
             remember,
             scan_network,
             wireless_services,
-            pair
+            pair,
+            screen_available,
+            show_screen,
+            hide_screen,
+            press_button
         ])
         .setup(|app| {
-            let core = Arc::new(build_controller(app.handle()));
+            let (core, screens) = build_controller(app.handle());
+            let core = Arc::new(core);
+            #[cfg(windows)]
+            allow_camera_preview(app.handle());
             let menu = TrayMenu::new(app.handle())?;
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(state_icon(ConnectionState::NotConnected))
@@ -223,14 +268,18 @@ fn main() {
                     }
                 });
             }
-            app.manage(AppState { core });
+            app.manage(AppState { core, screens });
             Ok(())
         })
         .on_window_event(|window, event| {
             // Closing the window only hides it; the camera keeps running. Quit is in the tray.
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    // Releases the camera preview, if open, so the phone camera can go idle.
+                    let _ = window.emit("window-hidden", ());
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -240,13 +289,14 @@ fn main() {
         if let RunEvent::Exit = event {
             // Stop the phone camera and remove the virtual camera before the process ends.
             if let Some(state) = app.try_state::<AppState>() {
+                state.screens.close_all();
                 state.core.shutdown();
             }
         }
     });
 }
 
-fn build_controller(app: &AppHandle) -> Controller {
+fn build_controller(app: &AppHandle) -> (Controller, screen::Screens) {
     // The portable exe carries its resources inside and unpacks them; otherwise they sit next to
     // the exe (installer layout).
     #[cfg(all(windows, feature = "portable"))]
@@ -268,6 +318,19 @@ fn build_controller(app: &AppHandle) -> Controller {
         "adb/adb"
     };
     let adb = bundled(adb_name).map_or_else(Adb::new, Adb::with_path);
+    let scrcpy_name = if cfg!(windows) {
+        "scrcpy/scrcpy.exe"
+    } else {
+        "scrcpy/scrcpy"
+    };
+    let scrcpy = bundled(scrcpy_name).or_else(|| {
+        // Development build: the copy fetched by scripts/fetch-third-party.
+        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../third_party")
+            .join(scrcpy_name);
+        dev.is_file().then_some(dev)
+    });
+    let screens = screen::Screens::new(scrcpy, adb.path().to_path_buf());
     let apk = bundled("companion/phonecam-companion.apk").or_else(|| {
         // Development build: use the APK Gradle produced.
         let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -289,14 +352,49 @@ fn build_controller(app: &AppHandle) -> Controller {
         .app_config_dir()
         .ok()
         .map(|d| d.join("settings.json"));
-    Controller::new(
+    let core = Controller::new(
         CoreConfig {
             adb,
             apk,
             settings_file,
         },
         camera,
-    )
+    );
+    (core, screens)
+}
+
+/// The camera preview in the main window uses getUserMedia. Allow it for our own window
+/// without WebView2's permission prompt (it is the app's own UI, and only the camera).
+#[cfg(windows)]
+fn allow_camera_preview(app: &AppHandle) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+    };
+    use webview2_com::PermissionRequestedEventHandler;
+
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.with_webview(|webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+            if let Some(args) = args {
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                }
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        if let Err(e) = core.add_PermissionRequested(&handler, &mut token) {
+            tracing::warn!(error = %e, "camera preview permission handler not installed");
+        }
+    });
 }
 
 fn show_window(app: &AppHandle) {

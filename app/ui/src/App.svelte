@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import * as api from "./api";
   import type { DeviceInfo, Status, StreamSettings, WirelessService } from "./api";
   import { LABELS, canConnect } from "./api";
@@ -18,6 +18,63 @@
   let pairCode = $state<Record<string, string>>({});
   let manualPairAddr = $state("");
   let manualPairCode = $state("");
+
+  // Screen view (scrcpy) and its phone-buttons toolbar; the toolbar choice is kept per PC.
+  let screenOk = $state(false);
+  let screenButtons = $state(localStorage.getItem("pcb.screenButtons") !== "off");
+  $effect(() => localStorage.setItem("pcb.screenButtons", screenButtons ? "on" : "off"));
+
+  // Camera preview: opens the "PhoneCam Bridge" camera like any other app would.
+  let previewOn = $state(false);
+  let previewError = $state("");
+  let video = $state<HTMLVideoElement | null>(null);
+  let stream: MediaStream | null = null;
+
+  const findCamera = async () =>
+    (await navigator.mediaDevices.enumerateDevices()).find(
+      (d) => d.kind === "videoinput" && d.label.startsWith("PhoneCam Bridge"),
+    );
+
+  async function startPreview() {
+    previewError = "";
+    try {
+      let cam = await findCamera();
+      if (!cam) {
+        // Camera names stay hidden until a camera has been opened once in this window.
+        const s = await navigator.mediaDevices.getUserMedia({ video: true });
+        s.getTracks().forEach((t) => t.stop());
+        cam = await findCamera();
+      }
+      if (!cam) throw new Error("Windows doesn't list the “PhoneCam Bridge” camera.");
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          deviceId: { exact: cam.deviceId },
+          width: { ideal: settings?.width ?? 1280 },
+          height: { ideal: settings?.height ?? 720 },
+        },
+      });
+      previewOn = true;
+      await tick();
+      if (video) video.srcObject = stream;
+    } catch (e) {
+      stopPreview();
+      const name = e instanceof DOMException ? e.name : "";
+      previewError =
+        name === "NotReadableError"
+          ? "Another app is using the camera right now. Windows lets one app use it at a time."
+          : String(e);
+    }
+  }
+
+  function stopPreview() {
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    previewOn = false;
+  }
+
+  async function showScreen(d: DeviceInfo) {
+    await run(`screen:${d.serial}`, () => api.showScreen(d.serial, d.model ?? "Android phone", screenButtons));
+  }
 
   const idle = $derived(canConnect(status.state));
   const quality = $derived(settings ? `${settings.width}x${settings.height}` : "1280x720");
@@ -79,12 +136,17 @@
     api.getStatus().then((s) => (status = s));
     api.getSettings().then((s) => (settings = s));
     api.listDevices().then((d) => (devices = d));
+    api.screenAvailable().then((ok) => (screenOk = ok));
     const off = [
+      api.onWindowHidden(stopPreview),
       api.onStatus((s) => (status = s)),
       api.onDevices((d) => (devices = d)),
       api.onSettings((s) => (settings = s)),
     ];
-    return () => off.forEach((p) => p.then((f) => f()));
+    return () => {
+      stopPreview();
+      off.forEach((p) => p.then((f) => f()));
+    };
   });
 
   $effect(() => {
@@ -148,6 +210,21 @@
           </select>
         </label>
       </div>
+      <div class="preview-row">
+        {#if previewOn}
+          <button onclick={stopPreview}>Stop preview</button>
+        {:else}
+          <button onclick={startPreview} title="Shows what apps get from the “PhoneCam Bridge” camera">
+            Preview camera
+          </button>
+        {/if}
+        {#if !idle && !previewOn}<span class="muted small">Turns the phone camera on while open.</span>{/if}
+      </div>
+      {#if previewError}<p class="warn small">{previewError}</p>{/if}
+      {#if previewOn}
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video class="preview" bind:this={video} autoplay muted playsinline></video>
+      {/if}
     </section>
   {/if}
 
@@ -168,6 +245,14 @@
             {#if d.transport === "wifi"}<span class="muted small">{d.serial}</span>{/if}
             {#if deviceHint(d)}<p class="warn small">{deviceHint(d)}</p>{/if}
             <div class="actions">
+              {#if d.state === "ready" && screenOk}
+                <button
+                  class="link"
+                  disabled={busy !== null}
+                  title="Shows the phone's screen in a window; you can use it with mouse and keyboard"
+                  onclick={() => showScreen(d)}
+                >{busy === `screen:${d.serial}` ? "Opening screen…" : "Show screen"}</button>
+              {/if}
               {#if d.state === "ready" && !d.serial.endsWith(":5555")}
                 <button
                   class="link"
@@ -212,6 +297,12 @@
         </li>
       {/each}
     </ul>
+    {#if screenOk}
+      <label class="check small">
+        <input type="checkbox" bind:checked={screenButtons} />
+        Show phone buttons (Back, Home, Recents, Power, Volume) next to the screen view
+      </label>
+    {/if}
   </section>
 
   <section class="card">
@@ -346,7 +437,10 @@
   li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
   li:first-child { border-top: none; }
   .tag { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin: 0 6px; color: var(--muted); }
-  .actions { display: flex; gap: 12px; margin-top: 2px; }
+  .actions { display: flex; gap: 12px; margin-top: 2px; flex-wrap: wrap; }
+  .check { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .preview-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+  .preview { width: 100%; margin-top: 8px; border-radius: 8px; background: #000; aspect-ratio: 16 / 9; }
   button.link { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
   button.link.heading { font-size: 13px; font-weight: 600; color: var(--text); }
   .add { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }

@@ -79,3 +79,9 @@ export const LABELS: Record<ConnectionState, string> = {
 
 export const canConnect = (s: ConnectionState) =>
   s === "not_connected" || s === "disconnected" || s === "error";
+export const screenAvailable = () => invoke<boolean>("screen_available");
+export const showScreen = (serial: string, name: string, toolbar: boolean) =>
+  invoke<void>("show_screen", { serial, name, toolbar });
+export const hideScreen = (serial: string) => invoke<void>("hide_screen", { serial });
+export const pressButton = (serial: string, key: string) => invoke<void>("press_button", { serial, key });
+export const onWindowHidden = (f: () => void): Promise<UnlistenFn> => listen("window-hidden", () => f());

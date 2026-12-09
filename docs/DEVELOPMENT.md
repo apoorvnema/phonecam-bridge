@@ -52,7 +52,7 @@ These are for **developers only**. End users install just the release, which bun
 
 ## The app (Tauri)
 ```powershell
-scripts/fetch-third-party.ps1               # pinned adb -> third_party/adb (Linux/macOS: .sh)
+scripts/fetch-third-party.ps1               # pinned adb + scrcpy -> third_party/ (Linux/macOS: .sh, adb only)
 cd android; ./gradlew assembleDebug; cd ..  # companion APK, bundled by the desktop build
 scripts/dev-register-vcam.ps1               # Windows camera DLL (once per DLL change, UAC)
 cd app
@@ -87,7 +87,7 @@ Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded
 - **Logging:** `tracing`. Use `info` for state changes, `debug` for protocol detail, and never log frame data. Rotate logs, capped at 5 MB.
 - **Disk:** only the `Recorder` may write video. Streaming code and spikes must never write video files.
 - **Threads:** the session runs on one dedicated worker thread (blocking I/O, decode, copy). Add async only when a feature needs it.
-- **Versions:** the pinned adb version and SHA-256 values live in `scripts/fetch-third-party.{ps1,sh}`. Bump them together, and cross-check against the SHA-1 in Google's `repository2-3.xml`.
+- **Versions:** the pinned adb and scrcpy versions and SHA-256 values live in `scripts/fetch-third-party.{ps1,sh}` (scrcpy: also update the file list in `app/src-tauri/src/portable.rs`). Bump them together, and cross-check against the SHA-1 in Google's `repository2-3.xml`.
 - **Desktop ↔ phone protocol:** defined in `docs/platforms/android.md`. Change both sides in the same PR and bump `PROTOCOL_VERSION`.
 - **Secrets:** never commit keystores (`*.jks`, `*.keystore`), `local.properties` or `.env` files. `.gitignore` covers them.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:` …). Keep them small.

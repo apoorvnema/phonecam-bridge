@@ -56,7 +56,8 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F10 | Remember devices; optional auto-connect and start at login | 1 |
 | F11 | Show a "not connected" placeholder image in apps while the phone is away | 1 |
 | F12 | Turn on the phone camera only while an app is actually using the webcam | 1.x |
-| F13 | Live preview in the app window | later |
+| F13 | Live preview in the app window (opens the virtual camera like any app) | 1.x |
+| F16 | **Screen view**: see and control the phone screen (bundled scrcpy), with an optional docked bar of phone buttons | 1.x |
 | F14 | Phone microphone as a virtual mic | out of scope for now |
 | F15 | **Recording mode**: user-started MP4 recording (no re-encode); the only feature that writes video to disk | 1 |
 

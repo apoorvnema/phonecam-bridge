@@ -163,7 +163,11 @@ Rules:
 
 ## 6c. What ships in the release
 Everything needed is inside the installer. Nothing else is installed on the PC ([ADR 0008](decisions/0008-self-contained-release-and-no-disk-writes.md)):
-the desktop app, `adb` (pinned), the companion APK, and the virtual camera component. Codecs come from the OS (Linux bundles FFmpeg in the AppImage).
+the desktop app, `adb` (pinned), the companion APK, the virtual camera component, and scrcpy for the optional screen view ([ADR 0010](decisions/0010-screen-view-with-bundled-scrcpy.md)). Codecs come from the OS (Linux bundles FFmpeg in the AppImage).
+
+## 6d. Screen view and camera preview
+- **Show screen** (app shell, `app/src-tauri/src/screen.rs`): runs bundled scrcpy for one phone with `ADB` set to our adb, plus an optional phone-buttons window docked to the scrcpy window. Not part of the connection state machine: it works for any listed phone, connected or not.
+- **Preview camera** (UI): opens the "PhoneCam Bridge" camera with getUserMedia, exactly as another app would, so it also wakes the phone camera (on demand). It closes when the window is hidden.
 
 ## 7. Errors users will hit (and what we say)
 | Cause | Detection | Message |

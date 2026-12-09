@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may call the app's commands and listen to status events.",
-  "windows": ["main"],
+  "description": "The main window and the phone toolbars may call the app's commands and listen to status events.",
+  "windows": ["main", "toolbar-*"],
   "permissions": ["core:default"]
 }

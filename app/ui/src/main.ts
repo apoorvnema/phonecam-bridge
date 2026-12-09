@@ -1,5 +1,9 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
+import Toolbar from "./Toolbar.svelte";
 import "./app.css";
 
-export default mount(App, { target: document.getElementById("app")! });
+// The phone toolbar (docked to the screen view) is the same page with ?toolbar=<serial>.
+const serial = new URLSearchParams(location.search).get("toolbar");
+const target = document.getElementById("app")!;
+export default serial ? mount(Toolbar, { target, props: { serial } }) : mount(App, { target });

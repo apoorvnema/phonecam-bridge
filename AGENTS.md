@@ -27,7 +27,7 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 - `native/windows-vcam` — C++ Media Foundation media source DLL
 - `crates/cli` — developer CLI (`stream`, `webcam`, `wifi`, `vcam`, `vcam-probe`)
 - `scripts/` — `fetch-third-party` (pinned adb), `dev-register-vcam.ps1`
-- `third_party/` — pinned `adb` (fetched by script, not committed)
+- `third_party/` — pinned `adb` and `scrcpy` (fetched by script, not committed)
 
 ## Rules
 1. `crates/core` must stay platform-agnostic. OS code goes behind traits in `crates/vcam` / `crates/adb`.

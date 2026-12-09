@@ -73,6 +73,8 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [ ] Third-party licenses (adb) included; FFmpeg LGPL notice in Linux builds.
 
 ### M1.x — Nice to have
+- [x] Camera preview in the app window (getUserMedia on the "PhoneCam Bridge" camera; WebView2 camera permission auto-allowed for the main window only).
+- [x] Screen view (ADR 0010): "Show screen" per phone opens bundled scrcpy 5.0.1; docked phone-buttons bar (setting to hide it). Tested: scrcpy runs on the Android 10 phone over Wi-Fi with our adb. Docking and buttons need a by-eye check.
 - [x] On-demand camera: the phone camera runs only while an app uses the webcam (F12, [ADR 0009](decisions/0009-camera-on-demand.md)). Verified: on when an app opens the webcam, off 5 s after it closes.
 - [ ] Live preview in the window.
 

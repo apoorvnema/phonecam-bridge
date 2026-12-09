@@ -1,5 +1,5 @@
-//! Single-file portable build (`--features portable`, Windows): adb, the companion APK and the
-//! camera DLL are embedded in the exe. On start they're unpacked to
+//! Single-file portable build (`--features portable`, Windows): adb, scrcpy, the companion APK
+//! and the camera DLL are embedded in the exe. On start they're unpacked to
 //! `%LOCALAPPDATA%\PhoneCamBridge\portable\<version>\` (same layout as the installer's resources),
 //! and the camera is registered once with a UAC prompt. `--unregister-camera` removes it.
 
@@ -34,6 +34,43 @@ const FILES: &[(&str, &[u8])] = &[
     (
         "vcam/phonecam_bridge_vcam.dll",
         embed!("native/windows-vcam/build/Release/phonecam_bridge_vcam.dll"),
+    ),
+    // scrcpy for "Show screen". These names belong to the version pinned in
+    // scripts/fetch-third-party.ps1: update both together.
+    ("scrcpy/scrcpy.exe", embed!("third_party/scrcpy/scrcpy.exe")),
+    (
+        "scrcpy/scrcpy-server",
+        embed!("third_party/scrcpy/scrcpy-server"),
+    ),
+    ("scrcpy/SDL3.dll", embed!("third_party/scrcpy/SDL3.dll")),
+    (
+        "scrcpy/avcodec-63.dll",
+        embed!("third_party/scrcpy/avcodec-63.dll"),
+    ),
+    (
+        "scrcpy/avformat-63.dll",
+        embed!("third_party/scrcpy/avformat-63.dll"),
+    ),
+    (
+        "scrcpy/avutil-61.dll",
+        embed!("third_party/scrcpy/avutil-61.dll"),
+    ),
+    (
+        "scrcpy/swresample-7.dll",
+        embed!("third_party/scrcpy/swresample-7.dll"),
+    ),
+    (
+        "scrcpy/libusb-1.0.dll",
+        embed!("third_party/scrcpy/libusb-1.0.dll"),
+    ),
+    ("scrcpy/scrcpy.png", embed!("third_party/scrcpy/scrcpy.png")),
+    (
+        "scrcpy/disconnected.png",
+        embed!("third_party/scrcpy/disconnected.png"),
+    ),
+    (
+        "scrcpy/LICENSE.txt",
+        embed!("third_party/scrcpy/LICENSE.txt"),
     ),
 ];
 
