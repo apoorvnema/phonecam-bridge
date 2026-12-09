@@ -61,9 +61,11 @@ jobs:
           scripts/package-portable.ps1 -Version $env:VERSION
           Copy-Item "target/release/bundle/nsis/*-setup.exe" "dist-release/PhoneCam-Bridge_${env:VERSION}_x64-setup.exe"
           Copy-Item android/app/build/outputs/apk/debug/app-debug.apk "dist-release/PhoneCam-Bridge-companion_${env:VERSION}.apk"
-          Get-ChildItem dist-release -File | ForEach-Object {
+          # Hash first, then write: the sums file must not be listed while it is being written.
+          $sums = Get-ChildItem dist-release -File | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Out-File -Encoding ascii dist-release/SHA256SUMS.txt
+          }
+          $sums | Out-File -Encoding ascii dist-release/SHA256SUMS.txt
 
       - name: Publish release
         shell: pwsh
