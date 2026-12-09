@@ -30,4 +30,4 @@ tauri-plugin-single-instance = "2"
 [target.'cfg(windows)'.dependencies]
 # Same versions Tauri uses: camera preview permission and docking the phone toolbar.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }

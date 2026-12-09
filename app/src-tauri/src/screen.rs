@@ -210,12 +210,9 @@ fn open_toolbar(app: &AppHandle, serial: &str) -> tauri::Result<tauri::WebviewWi
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("Phone buttons")
         .inner_size(TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
-        // Pinning min = max size overrides Windows' default minimum window width (~136 px),
-        // which otherwise leaves an empty strip next to the buttons.
-        .min_inner_size(TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
-        .max_inner_size(TOOLBAR_WIDTH, TOOLBAR_HEIGHT)
         .resizable(false)
         .decorations(false)
+        .shadow(false)
         .skip_taskbar(true)
         .visible(false) // shown once it's docked
         .focused(false)
@@ -272,11 +269,50 @@ impl Dock {
         }
         self.last = Some(now);
         if visible {
-            let _ = toolbar.set_position(tauri::PhysicalPosition::new(r.right + 2, r.top + 40));
-            let _ = toolbar.show();
+            if !toolbar.is_visible().unwrap_or(false) {
+                let _ = toolbar.show();
+            }
+            if let Ok(t) = toolbar.hwnd() {
+                place_as_popup(HWND(t.0), r.right + 2, r.top + 40);
+            }
         } else {
             let _ = toolbar.hide();
         }
+    }
+}
+
+/// Moves the toolbar and sizes it exactly (logical size × the window's DPI scale). Tauri gives even borderless windows a caption style
+/// (measured: 0x14CB0000), and Windows won't let a captioned window be narrower than ~136 px,
+/// so the caption/frame bits are dropped first (Tauri may add them back when showing).
+#[cfg(windows)]
+fn place_as_popup(h: windows::Win32::Foundation::HWND, x: i32, y: i32) {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOZORDER, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+        WS_SYSMENU, WS_THICKFRAME,
+    };
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let frame =
+            (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0 as isize;
+        if style & frame != 0 {
+            SetWindowLongPtrW(h, GWL_STYLE, (style & !frame) | WS_POPUP.0 as isize);
+        }
+        // Tauri's scale factor proved unreliable here (1.0 on a 125% screen); ask Windows.
+        let scale = match GetDpiForWindow(h) {
+            0 => 1.0,
+            dpi => f64::from(dpi) / 96.0,
+        };
+        let _ = SetWindowPos(
+            h,
+            None,
+            x,
+            y,
+            (TOOLBAR_WIDTH * scale).round() as i32,
+            (TOOLBAR_HEIGHT * scale).round() as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
 }
 
