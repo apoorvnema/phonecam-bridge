@@ -32,7 +32,6 @@
 </div>
 
 <style>
-  :global(body) { margin: 0; overflow: hidden; }
   .bar {
     display: flex; flex-direction: column; gap: 4px; padding: 6px;
     height: 100vh; box-sizing: border-box; background: #202124;

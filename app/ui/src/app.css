@@ -21,6 +21,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); }
+body.toolbar { overflow: hidden; }
 button {
   font: inherit;
   border-radius: 6px;

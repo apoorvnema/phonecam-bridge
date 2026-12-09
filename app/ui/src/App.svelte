@@ -438,7 +438,14 @@
   li:first-child { border-top: none; }
   .tag { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin: 0 6px; color: var(--muted); }
   .actions { display: flex; gap: 12px; margin-top: 2px; flex-wrap: wrap; }
-  .check { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  label.check {
+    flex-direction: row; align-items: flex-start; gap: 8px; margin-top: 10px;
+    font-size: 12px; line-height: 1.4; cursor: pointer;
+  }
+  label.check input {
+    flex: none; width: 14px; height: 14px; margin: 2px 0 0; padding: 0;
+    accent-color: var(--accent, #4f8cff); cursor: pointer;
+  }
   .preview-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
   .preview { width: 100%; margin-top: 8px; border-radius: 8px; background: #000; aspect-ratio: 16 / 9; }
   button.link { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
