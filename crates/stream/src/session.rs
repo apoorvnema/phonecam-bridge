@@ -161,7 +161,18 @@ fn ensure_companion(adb: &Adb, opts: &SessionOptions) -> Result<()> {
     let apk = opts.apk.as_ref().ok_or(StreamError::NoApk)?;
     tracing::info!(?installed, apk = %apk.display(), "installing companion app");
     // -g grants CAMERA (and notification) permission so the phone shows no prompts.
-    adb.install(apk, true)?;
+    match adb.install(apk, true) {
+        // Signed with a different key (e.g. a developer build replaced by a release, or the
+        // reverse). The companion keeps no user data, so replacing it loses nothing.
+        Err(AdbError::Failed { message, .. })
+            if message == "INSTALL_FAILED_UPDATE_INCOMPATIBLE" =>
+        {
+            tracing::info!("companion signed with another key; reinstalling it");
+            adb.shell(&format!("pm uninstall {COMPANION_PACKAGE}"))?;
+            adb.install(apk, true)?;
+        }
+        other => other?,
+    }
     Ok(())
 }
 

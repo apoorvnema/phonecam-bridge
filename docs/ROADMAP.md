@@ -66,7 +66,7 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [ ] 1-hour soak with no leaks and no drops on USB.
 
 ### M7 — Ship
-- [ ] Installer (Tauri bundler, NSIS or WiX) that contains **everything** (app, adb, companion APK, camera DLL), registers the camera DLL (one-time admin), and unregisters it on uninstall.
+- [x] Installer (NSIS) that contains **everything** (app, adb, companion APK, camera DLL), registers the camera DLL (one-time admin), and unregisters it on uninstall. Also a portable zip with a register script. Published by the release workflow from `v0.2.0`. Needs a check on a clean PC.
 - [ ] Tested on a **clean Windows 11 VM with nothing else installed**: install → connect phone → camera works.
 - [ ] Code-signed binaries (if a certificate is available); release APK signed with a key kept out of the repo.
 - [ ] User guide: enabling Developer options, USB debugging, Wi-Fi mode (Android 10) and Wireless debugging (11+), "Install via USB" on Xiaomi/Oppo/Vivo.

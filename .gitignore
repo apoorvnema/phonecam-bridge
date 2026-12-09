@@ -34,3 +34,4 @@ keystore.properties
 android/.kotlin/
 # Tauri generated schemas
 app/src-tauri/gen/
+dist-release/

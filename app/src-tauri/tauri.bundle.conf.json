@@ -3,7 +3,14 @@
   "bundle": {
     "resources": {
       "../../android/app/build/outputs/apk/debug/app-debug.apk": "companion/phonecam-companion.apk",
-      "../../third_party/adb/": "adb/"
+      "../../third_party/adb/": "adb/",
+      "../../native/windows-vcam/build/Release/phonecam_bridge_vcam.dll": "vcam/phonecam_bridge_vcam.dll"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
     }
   }
 }

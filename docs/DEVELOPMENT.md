@@ -64,7 +64,12 @@ npm run bundle                              # installer: target/release/bundle/n
 - The UI lives in `app/ui` (Svelte 5 + TypeScript, built by Vite into `app/dist`). The Rust side is `app/src-tauri`.
 - `app/src-tauri` is a workspace member but not a *default* member: it needs `app/dist` to exist. Plain `cargo build/test/clippy` skip it; use `cargo clippy --workspace` after `npm run build`.
 - `npm run bundle` adds the companion APK and `third_party/adb` as resources (`tauri.bundle.conf.json`), so both must exist first. Dev builds find the APK in `android/app/build/…` instead.
-- The installer doesn't install the camera DLL yet; that's M4/M7. Use `scripts/dev-register-vcam.ps1` for now.
+- `npm run bundle` also packs the camera DLL (build `native/windows-vcam` first); the installer registers it. For development keep using `scripts/dev-register-vcam.ps1`.
+
+## Releases
+1. Bump the version in `Cargo.toml` (workspace), `app/package.json` (+ lockfile) and `versionName` in `android/app/build.gradle.kts`.
+2. Write `docs/release-notes/v<version>.md`.
+3. Commit, then `git tag v<version>` and push the tag. `.github/workflows/release.yml` builds the installer, the portable zip (`scripts/package-portable.ps1`) and the companion APK, and publishes them as a GitHub release.
 
 ## Tests and checks
 ```sh

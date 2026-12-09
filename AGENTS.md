@@ -42,5 +42,5 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 10. The repo is public: no personal data (emails, device serials, phone models, local paths) in code, docs or commits.
 
 ## Status
-M1 done (tag `v0.1.0-m1`). M2 done in code: live device list, Wi-Fi mode, pairing; Wi-Fi is not yet tested on a phone.
-Also done: on-demand camera, live lens/quality/rotation, protocol v2. Next: M3 leftovers (Android 12/14 checks), M4 (DLL in the installer). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.
+Released `v0.2.0` (GitHub release: installer, portable zip, companion APK; tag push runs `.github/workflows/release.yml`). Done: M1, M2 (devices, fixed-IP Wi-Fi, code pairing), on-demand camera, live settings, protocol v2, camera DLL in the installer.
+Next: M3 leftovers (Android 12/14 checks), installer check on a clean PC. Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.
