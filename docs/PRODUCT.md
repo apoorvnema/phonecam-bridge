@@ -26,7 +26,7 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 ### 2b. Wireless debugging (Android 11+)
 1. User turns on **Wireless debugging** on the phone, with the phone and PC on the same network.
 2. The app discovers the phone through mDNS and lists it.
-3. First time only: the user pairs, either by scanning a QR code the app shows or by typing the 6-digit pairing code.
+3. First time only: the user pairs by typing the 6-digit pairing code (and, if the phone isn't discovered, its IP:port).
 4. User clicks **Connect**. Later sessions reconnect without pairing.
 
 ### 3. Recording (optional)
@@ -45,7 +45,7 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F1 | Detect USB-connected devices in real time (plug/unplug) | 1 |
 | F2 | Discover Wireless-debugging devices on the local network (mDNS, Android 11+) | 1 |
 | F2b | Wi-Fi mode for Android 10 (`adb tcpip` via USB, remembered IPs, manual IP, opt-in scan) | 1 |
-| F3 | Pair new wireless devices (pairing code; QR code) | 1 |
+| F3 | Pair new wireless devices (pairing code) | 1 |
 | F4 | Connect/disconnect a device; stream its camera (**Android 10 → latest**) | 1 |
 | F4b | Auto-install and auto-update the companion app over adb | 1 |
 | F5 | Register an OS-level virtual camera that any app can use, without a third-party driver | 1 (Win) |

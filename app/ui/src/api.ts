@@ -44,12 +44,6 @@ export interface WirelessService {
   addr: string;
 }
 
-export interface QrPairing {
-  name: string;
-  password: string;
-  svg: string;
-}
-
 export const getStatus = () => invoke<Status>("get_status");
 export const listDevices = () => invoke<DeviceInfo[]>("list_devices");
 export const getSettings = () => invoke<StreamSettings>("get_settings");
@@ -65,8 +59,6 @@ export const remember = (addr: string) => invoke<void>("remember", { addr });
 export const scanNetwork = () => invoke<string[]>("scan_network");
 export const wirelessServices = () => invoke<WirelessService[]>("wireless_services");
 export const pair = (addr: string, code: string) => invoke<void>("pair", { addr, code });
-export const newQrPairing = () => invoke<QrPairing>("new_qr_pairing");
-export const waitQrPairing = (pairing: QrPairing) => invoke<void>("wait_qr_pairing", { pairing });
 
 export const onStatus = (f: (s: Status) => void): Promise<UnlistenFn> =>
   listen<Status>("status", (e) => f(e.payload));

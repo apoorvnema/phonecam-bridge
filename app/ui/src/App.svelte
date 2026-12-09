@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import * as api from "./api";
-  import type { DeviceInfo, QrPairing, Status, StreamSettings, WirelessService } from "./api";
+  import type { DeviceInfo, Status, StreamSettings, WirelessService } from "./api";
   import { LABELS, canConnect } from "./api";
 
   let status = $state<Status>({ state: "not_connected", detail: "", device: null });
@@ -17,7 +17,6 @@
   let pairCode = $state<Record<string, string>>({});
   let manualPairAddr = $state("");
   let manualPairCode = $state("");
-  let qr = $state<QrPairing | null>(null);
 
   const idle = $derived(canConnect(status.state));
   const quality = $derived(settings ? `${settings.width}x${settings.height}` : "1280x720");
@@ -73,12 +72,6 @@
     } catch (e) {
       services = [];
     }
-  }
-
-  async function startQr() {
-    qr = await api.newQrPairing();
-    await run("qr", () => api.waitQrPairing(qr!), () => "Paired. The phone appears in the list once it connects.");
-    qr = null;
   }
 
   onMount(() => {
@@ -283,17 +276,9 @@
             {/if}
           </div>
         {/each}
-        {#if qr}
-          <div class="qr">
-            {@html qr.svg}
-            <p class="small">On the phone: Wireless debugging → <b>Pair device with QR code</b>, then scan this.</p>
-          </div>
-        {:else}
-          <button disabled={busy !== null} onclick={startQr}>Pair with QR code</button>
-        {/if}
         <p class="muted small">
-          QR codes and the list above rely on network discovery (mDNS). If nothing shows up, Windows
-          Firewall may be blocking it on a Public network; pairing with a code works anyway.
+          Phones on the pairing screen show up above by themselves when this network allows
+          discovery (mDNS). If not, type the IP address &amp; port and code yourself.
         </p>
       </div>
     {/if}
@@ -353,6 +338,5 @@
     color: var(--text);
   }
   input.code { width: 72px; }
-  .qr { background: #fff; color: #111; padding: 10px; border-radius: 8px; text-align: center; }
   .footer { font-size: 12px; text-align: center; }
 </style>

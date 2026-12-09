@@ -5,8 +5,7 @@
 
 use phonecam_adb::Adb;
 use phonecam_core::{
-    ConnectionState, Controller, CoreConfig, DeviceInfo, QrPairing, Status, StreamSettings,
-    WirelessService,
+    ConnectionState, Controller, CoreConfig, DeviceInfo, Status, StreamSettings, WirelessService,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -111,19 +110,6 @@ async fn pair(state: State<'_, AppState>, addr: String, code: String) -> Result<
     blocking(&state, move |c| c.pair(&addr, &code)).await?
 }
 
-#[tauri::command]
-fn new_qr_pairing(state: State<'_, AppState>) -> Result<QrPairing, String> {
-    state.core.new_qr_pairing()
-}
-
-#[tauri::command]
-async fn wait_qr_pairing(state: State<'_, AppState>, pairing: QrPairing) -> Result<(), String> {
-    blocking(&state, move |c| {
-        c.wait_qr_pairing(&pairing, std::time::Duration::from_secs(90))
-    })
-    .await?
-}
-
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -151,9 +137,7 @@ fn main() {
             remember,
             scan_network,
             wireless_services,
-            pair,
-            new_qr_pairing,
-            wait_qr_pairing
+            pair
         ])
         .setup(|app| {
             let core = Arc::new(build_controller(app.handle()));

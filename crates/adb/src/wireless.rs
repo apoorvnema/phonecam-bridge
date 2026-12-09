@@ -2,7 +2,7 @@
 //! explicit user action (AGENTS rule 4), except [`Adb::mdns_services`], which only listens.
 //!
 //! - Android 11+: Wireless debugging advertises itself over mDNS. adb's built-in mDNS client
-//!   lists it; pairing needs the 6-digit code (or QR) shown on the phone, once.
+//!   lists it; pairing needs the 6-digit code shown on the phone, once.
 //! - Android 10: no Wireless debugging. `adb tcpip` (over USB) makes adbd listen on port 5555
 //!   until reboot; [`scan_subnet`] finds such phones on the local network.
 
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MdnsKind {
-    /// "Pair device with pairing code / QR code" screen is open on the phone.
+    /// "Pair device with pairing code" screen is open on the phone.
     Pairing,
     /// Wireless debugging is on and this PC can connect (already paired).
     Connect,
@@ -21,7 +21,7 @@ pub enum MdnsKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MdnsService {
-    /// e.g. `adb-0123abcd-AbCdEf` (connect) or `studio-xyz` (pairing via QR).
+    /// e.g. `adb-0123abcd-AbCdEf`.
     pub name: String,
     pub kind: MdnsKind,
     pub addr: SocketAddr,
@@ -62,12 +62,6 @@ pub fn parse_mdns_services(text: &str) -> Vec<MdnsService> {
             Some(MdnsService { name, kind, addr })
         })
         .collect()
-}
-
-/// The text of a Wireless-debugging pairing QR code. The phone scans it, then advertises a
-/// pairing service named `name`; pair with it using `password` as the code.
-pub fn pairing_qr_text(name: &str, password: &str) -> String {
-    format!("WIFI:T:ADB;S:{name};P:{password};;")
 }
 
 /// This PC's IPv4 address on the network with the default route. No packet is sent.
@@ -132,14 +126,6 @@ mod tests {
         assert_eq!(s[0].addr, "192.168.1.23:37011".parse().unwrap());
         assert_eq!(s[1].name, "studio-Xy12");
         assert_eq!(s[1].kind, MdnsKind::Pairing);
-    }
-
-    #[test]
-    fn qr_text_format() {
-        assert_eq!(
-            pairing_qr_text("studio-ab", "123456"),
-            "WIFI:T:ADB;S:studio-ab;P:123456;;"
-        );
     }
 
     #[test]

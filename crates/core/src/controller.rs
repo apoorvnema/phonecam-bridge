@@ -10,7 +10,7 @@ use phonecam_adb::wireless::{self, MdnsKind};
 use phonecam_adb::{Adb, Device, DeviceState, DeviceTracker, Transport};
 use phonecam_stream::ControlSender;
 use phonecam_vcam::VirtualCamera;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -52,15 +52,6 @@ pub struct WirelessService {
     /// "pairing" (pairing screen open on the phone) or "connect" (already paired).
     pub kind: &'static str,
     pub addr: String,
-}
-
-/// A QR code for Android 11+ "Pair device with QR code".
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct QrPairing {
-    pub name: String,
-    pub password: String,
-    /// The QR code as an SVG document.
-    pub svg: String,
 }
 
 type Listener<T> = Box<dyn Fn(&T) + Send + Sync>;
@@ -487,47 +478,6 @@ impl Controller {
         Ok(())
     }
 
-    /// A fresh QR code for "Pair device with QR code" (Android 11+). Then call [`Self::wait_qr_pairing`].
-    pub fn new_qr_pairing(&self) -> Result<QrPairing, String> {
-        let name = format!("phonecam-{}", random_digits(6));
-        let password = random_digits(6);
-        let text = wireless::pairing_qr_text(&name, &password);
-        let svg = qrcode::QrCode::new(text.as_bytes())
-            .map_err(|e| e.to_string())?
-            .render::<qrcode::render::svg::Color>()
-            .min_dimensions(220, 220)
-            .build();
-        Ok(QrPairing {
-            name,
-            password,
-            svg,
-        })
-    }
-
-    /// Waits (up to `timeout`) for the phone that scanned the QR code, then pairs and connects.
-    pub fn wait_qr_pairing(&self, q: &QrPairing, timeout: Duration) -> Result<(), String> {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if let Ok(services) = self.shared.adb.mdns_services() {
-                if let Some(s) = services
-                    .iter()
-                    .find(|s| s.kind == MdnsKind::Pairing && s.name == q.name)
-                {
-                    let addr = s.addr.to_string();
-                    self.shared
-                        .adb
-                        .pair(&addr, &q.password)
-                        .map_err(|e| e.to_string())?;
-                    self.connect_paired(&addr);
-                    return Ok(());
-                }
-            }
-            std::thread::sleep(Duration::from_secs(1));
-        }
-        Err("No phone showed up for this QR code. If the phone did scan it, this PC isn't receiving its              network announcement (mDNS): Windows Firewall blocks adb on networks set to Public.              Use \"Pair with code\" instead (works without mDNS), or set this network to Private."
-            .into())
-    }
-
     /// After pairing, adb usually connects by itself (mDNS); help it along for the same host.
     fn connect_paired(&self, pairing_addr: &str) {
         let Ok(host) = pairing_addr.parse::<SocketAddr>().map(|a| a.ip()) else {
@@ -778,21 +728,6 @@ pub fn normalize_addr(input: &str) -> Option<String> {
         .map(|ip| SocketAddr::new(ip, WIFI_PORT).to_string())
 }
 
-/// Digits for one-time pairing names and codes. Std's hasher keys are random per process.
-fn random_digits(n: usize) -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let mut h = RandomState::new().build_hasher();
-    h.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0),
-    );
-    let v = h.finish();
-    format!("{:0width$}", v % 10u64.pow(n as u32), width = n)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,13 +744,6 @@ mod tests {
         );
         assert_eq!(normalize_addr("phone.local"), None);
         assert_eq!(normalize_addr(""), None);
-    }
-
-    #[test]
-    fn random_digits_have_the_right_length() {
-        let a = random_digits(6);
-        assert_eq!(a.len(), 6);
-        assert!(a.chars().all(|c| c.is_ascii_digit()));
     }
 
     #[test]

@@ -9,7 +9,7 @@ Users expect phones to "just appear" when plugged in or on the same Wi-Fi.
 ## Decision
 - **USB and already-connected devices:** keep a `host:track-devices` subscription open on the adb server for live add, remove and state-change events.
 - **Wi-Fi:** browse mDNS for Android 11+ Wireless debugging services: `_adb-tls-pairing._tcp` (show **Pair**) and `_adb-tls-connect._tcp` (show **Connect**).
-- **Pairing:** a 6-digit code (`adb pair`), or a QR code the app generates (`WIFI:T:ADB;S:<name>;P:<password>;;`), after which we wait for that service name to appear and pair automatically.
+- **Pairing:** a 6-digit code (`adb pair`). (QR pairing was tried and removed on 2026-12-09: it depends on mDNS, which Windows Firewall often blocks; the code works without it).
 
 ## Alternatives considered
 - **Subnet port scan for 5555** — slow, noisy and only finds legacy `adb tcpip` devices. Not done by default.
