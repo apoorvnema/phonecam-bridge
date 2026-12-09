@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 pub const COMPANION_PACKAGE: &str = "io.github.apoorvnema.phonecambridge";
 pub const COMPANION_START_ACTIVITY: &str = "io.github.apoorvnema.phonecambridge/.StartActivity";
 /// Must equal `versionCode` in `android/app/build.gradle.kts`. A lower installed code triggers an update.
-pub const COMPANION_VERSION_CODE: u32 = 1;
+pub const COMPANION_VERSION_CODE: u32 = 3;
 /// Android 10.
 pub const MIN_SDK: u32 = 29;
 

@@ -6,7 +6,10 @@
 pub mod controller;
 pub mod pipeline;
 pub mod state;
+pub mod store;
 
-pub use controller::{can_connect, Controller, CoreConfig, DeviceInfo};
-pub use pipeline::StreamSettings;
+pub use controller::{
+    can_connect, normalize_addr, Controller, CoreConfig, DeviceInfo, QrPairing, WirelessService,
+};
+pub use pipeline::{Rotation, StreamSettings};
 pub use state::{ConnectionState, Event, Status};

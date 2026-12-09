@@ -25,14 +25,24 @@ class CameraService : Service() {
     companion object {
         const val ACTION_STOP = "io.github.apoorvnema.phonecambridge.STOP"
         private const val TAG = "PCB.Service"
-        private const val CHANNEL_ID = "streaming"
+        /**
+         * Default importance (but silent): low-importance notifications get folded away on some
+         * phones (MIUI's "unimportant notifications"), and a camera-in-use notice must stay visible.
+         * Importance can't be raised on an existing channel, hence the new id.
+         */
+        private const val CHANNEL_ID = "camera_in_use"
+        private const val OLD_CHANNEL_ID = "streaming"
         private const val NOTIFICATION_ID = 1
 
         /** Only adb (shell user) and root may connect. Other apps on the phone are refused. */
         private val TRUSTED_UIDS = setOf(0, 2000)
     }
 
+    /** The desktop connection being served, so Stop can tell the desktop and hang up. */
+    private class ActiveSession(val socket: LocalSocket, val writer: MessageWriter)
+
     @Volatile private var running = false
+    @Volatile private var session: ActiveSession? = null
     private var server: LocalServerSocket? = null
     private var serverThread: Thread? = null
 
@@ -40,13 +50,36 @@ class CameraService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
+            stopByUser()
             return START_NOT_STICKY
         }
         startForeground(NOTIFICATION_ID, notification(getString(R.string.notif_waiting)),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         if (!running) startServer()
         return START_NOT_STICKY
+    }
+
+    /**
+     * Notification "Stop": tell the desktop it was the user (so it doesn't reconnect and turn the
+     * camera back on), close the connection, which ends the camera session, then stop the service.
+     */
+    private fun stopByUser() {
+        running = false
+        val active = session
+        Thread({
+            if (active != null) {
+                try {
+                    active.writer.control(
+                        JSONObject().put("t", "Error").put("code", Protocol.ERROR_STOPPED_BY_USER)
+                            .put("message", "Stopped from the phone").toString(),
+                    )
+                } catch (_: IOException) {
+                }
+                try { active.socket.shutdownInput() } catch (_: IOException) {}
+                try { active.socket.close() } catch (_: IOException) {}
+            }
+        }, "pcb-stop").start()
+        stopSelf()
     }
 
     private fun startServer() {
@@ -91,6 +124,8 @@ class CameraService : Service() {
         val writer = MessageWriter(socket.outputStream)
         var streamer: CameraStreamer? = null
         var lastConfig: VideoConfig? = null
+        val orientation = OrientationReporter(this, writer)
+        session = ActiveSession(socket, writer)
 
         fun sendError(code: String, message: String) {
             try {
@@ -103,6 +138,7 @@ class CameraService : Service() {
             streamer?.stop()
             lastConfig = cfg
             streamer = CameraStreamer(this, cfg, writer) { code, msg -> sendError(code, msg) }.also { it.start() }
+            orientation.start()
             updateNotification(getString(R.string.notif_streaming))
         }
 
@@ -143,6 +179,7 @@ class CameraService : Service() {
                     "StopVideo" -> {
                         streamer?.stop()
                         streamer = null
+                        orientation.stop()
                         updateNotification(getString(R.string.notif_waiting))
                     }
                     else -> Log.d(TAG, "Ignoring unknown control message: ${json.optString("t")}")
@@ -153,6 +190,8 @@ class CameraService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Session ended: ${e.message}")
         } finally {
+            session = null
+            orientation.close()
             streamer?.stop()
             try { socket.close() } catch (_: IOException) {}
         }
@@ -164,8 +203,14 @@ class CameraService : Service() {
     private fun notification(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.deleteNotificationChannel(OLD_CHANNEL_ID)
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_DEFAULT)
+                    .apply {
+                        setSound(null, null)
+                        enableVibration(false)
+                        setShowBadge(false)
+                    },
             )
         }
         val stop = PendingIntent.getService(
@@ -178,6 +223,8 @@ class CameraService : Service() {
             .setContentTitle(getString(R.string.notif_title))
             .setContentText(text)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .addAction(Notification.Action.Builder(null, getString(R.string.notif_stop), stop).build())
             .build()
     }
@@ -188,6 +235,8 @@ class CameraService : Service() {
 
     override fun onDestroy() {
         running = false
+        // Ends serve() (and with it the camera) if the service is destroyed for any other reason.
+        session?.let { try { it.socket.shutdownInput() } catch (_: IOException) {} }
         // LocalServerSocket.close() does not wake a blocked accept(), so poke it with a connection.
         try {
             LocalSocket().use { it.connect(LocalSocketAddress(Protocol.SOCKET_NAME)) }

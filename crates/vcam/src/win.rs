@@ -154,6 +154,10 @@ impl crate::VirtualCamera for WindowsVirtualCamera {
     fn push_frame(&mut self, frame: &Nv12Frame) -> std::result::Result<bool, crate::BoxError> {
         Ok(WindowsVirtualCamera::push_frame(self, frame)?)
     }
+    fn is_listed(&mut self) -> bool {
+        // An enumeration error is not proof the camera is gone.
+        is_camera_listed(FRIENDLY_NAME).unwrap_or(true)
+    }
 }
 
 impl Drop for WindowsVirtualCamera {
@@ -164,6 +168,59 @@ impl Drop for WindowsVirtualCamera {
             let _ = self.camera.Shutdown();
         }
         tracing::info!("virtual camera stopped");
+    }
+}
+
+/// Video capture devices with their friendly names.
+///
+/// # Safety
+/// Media Foundation must be started on this thread.
+unsafe fn video_devices(attrs: &IMFAttributes) -> Result<Vec<(IMFActivate, String)>> {
+    let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
+    let mut count = 0u32;
+    MFEnumDeviceSources(attrs, &mut list, &mut count)?;
+    // With no cameras, Windows returns a null list: never build a slice from it.
+    let devices: Vec<IMFActivate> = if list.is_null() || count == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts_mut(list, count as usize)
+            .iter_mut()
+            .filter_map(Option::take)
+            .collect()
+    };
+    if !list.is_null() {
+        CoTaskMemFree(Some(list as *const _));
+    }
+    let mut out = Vec::new();
+    for d in devices {
+        let mut text = PWSTR::null();
+        let mut len = 0u32;
+        if d.GetAllocatedString(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &mut text, &mut len)
+            .is_ok()
+        {
+            let n = text.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(text.0 as *const _));
+            out.push((d, n));
+        }
+    }
+    Ok(out)
+}
+
+/// Whether Windows currently lists a camera whose name starts with `name`.
+pub fn is_camera_listed(name: &str) -> Result<bool> {
+    init_media_foundation()?;
+    unsafe {
+        let mut attrs: Option<IMFAttributes> = None;
+        MFCreateAttributes(&mut attrs, 1)?;
+        let attrs =
+            attrs.ok_or_else(|| VcamError::Probe("MFCreateAttributes returned null".into()))?;
+        attrs.SetGUID(
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+            &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
+        )?;
+        Ok(video_devices(&attrs)?
+            .iter()
+            .any(|(_, n)| n.starts_with(name)))
     }
 }
 
@@ -194,30 +251,13 @@ pub fn probe(name: &str, width: u32, height: u32, frames: u32) -> Result<ProbeRe
             &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
         )?;
 
-        let mut list: *mut Option<IMFActivate> = std::ptr::null_mut();
-        let mut count = 0u32;
-        MFEnumDeviceSources(&attrs, &mut list, &mut count)?;
-        let devices: Vec<IMFActivate> = std::slice::from_raw_parts_mut(list, count as usize)
-            .iter_mut()
-            .filter_map(Option::take)
-            .collect();
-        CoTaskMemFree(Some(list as *const _));
-
         let mut device_names = Vec::new();
         let mut chosen = None;
-        for d in devices {
-            let mut text = PWSTR::null();
-            let mut len = 0u32;
-            if d.GetAllocatedString(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &mut text, &mut len)
-                .is_ok()
-            {
-                let n = text.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(text.0 as *const _));
-                if n.starts_with(name) && chosen.is_none() {
-                    chosen = Some(d);
-                }
-                device_names.push(n);
+        for (d, n) in video_devices(&attrs)? {
+            if n.starts_with(name) && chosen.is_none() {
+                chosen = Some(d);
             }
+            device_names.push(n);
         }
         let device = chosen.ok_or_else(|| VcamError::NotFound {
             name: name.to_owned(),

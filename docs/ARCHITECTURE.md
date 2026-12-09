@@ -103,8 +103,9 @@ trait VirtualCamera {
 
 ## 4. Data flow and threads
 ```
-[adb socket reader] ──packets──▶ [decoder] ──NV12──▶ [vcam writer] ──shm──▶ OS camera
-      └──────────── one session worker thread (crates/core) ────────────┘
+[adb socket reader] ──packets──▶ [decoder → rotate → fit] ──NV12──▶ [vcam writer] ──shm──▶ OS camera
+   (reader thread)    channel(16)    └──── session thread (crates/core): also follows the app ────┘
+                                          using the webcam and live settings
                           │
                           └──(only while Recording)──▶ [recorder: H.264 → .mp4, no re-encode]
 ```
@@ -121,12 +122,12 @@ stateDiagram-v2
     NotConnected --> Pairing: user pairs new wireless device
     Pairing --> NotConnected: paired / failed
     NotConnected --> Connecting: user clicks Connect / auto-connect
-    Connecting --> Connected: first frame decoded
+    Connecting --> Connected: session ready (camera on demand)
     Connecting --> Error: unauthorized / install blocked / camera busy
     Connected --> Reconnecting: stream lost / device offline
     Reconnecting --> Connected: recovered
     Reconnecting --> Disconnected: retries exhausted
-    Connected --> NotConnected: user clicks Disconnect
+    Connected --> NotConnected: user clicks Disconnect / Stop on the phone
     Disconnected --> Connecting: device seen again (auto) / user retry
     Error --> NotConnected: user dismisses / fixes cause
 ```
@@ -147,10 +148,12 @@ Rules:
 - Reconnect backoff: 1s, 2s, 4s, 8s, then 15s (max 2 min), and immediately when `track-devices` reports the device back.
 
 ## 6. Virtual camera behavior
-- The camera is registered **while the app runs**, using a session lifetime on Windows. Quitting removes it, which avoids ghost cameras.
+- The camera is registered **while the app runs**, using a session lifetime on Windows. Quitting removes it, which avoids ghost cameras. A watchdog re-registers it if the OS drops it (seen after sleep on Windows).
 - When no phone frames are available, the camera serves a **placeholder** image ("PhoneCam Bridge – phone not connected"). Video apps never hang or error.
 - Advertised formats: 1280×720 and 1920×1080 at 30 fps, NV12. Phone frames are scaled or letterboxed if they don't match.
-- The camera source reports `consumer_active`. Later (F12), `core` sends `StartVideo` / `StopVideo` so the phone camera runs only while an app uses the webcam.
+- **On demand ([ADR 0009](decisions/0009-camera-on-demand.md)):** the camera source reports `consumer_active`. `core` sends `StartVideo` when an app opens the webcam, and `StopVideo` 5 s after the last app closes it. Connected but unused, the phone camera and encoder are off. The status detail says which ("Ready" / "Camera on").
+- **Live settings:** lens (`SwitchCamera`), quality (`StartVideo` again) and rotation (desktop-side) change without reconnecting.
+- Frames are rotated (Auto from the phone's sensor and orientation, or a fixed 0/90/180/270) and **letterboxed**, never stretched, into the size the app asked for.
 
 ## 6b. Recording mode
 - `Recorder` trait in `crates/stream`: Windows Media Foundation Sink Writer, macOS AVAssetWriter, Linux FFmpeg. It remuxes the H.264 packets as received into `.mp4`, so there's no re-encode and almost no CPU cost.

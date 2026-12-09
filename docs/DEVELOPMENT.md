@@ -21,6 +21,9 @@ cargo run -p phonecam-cli -- vcam-probe            # in a second terminal: autom
 # 4. The real thing: your phone as the "PhoneCam Bridge" webcam
 cargo run -p phonecam-cli -- webcam --seconds 600
 
+# 4b. The full bridge without a window (same core as the tray app); change settings while live
+cargo run -p phonecam-cli -- bridge --seconds 60 --at 10=camera:front --at 20=size:1920x1080 --at 30=rotation:90
+
 # 5. Android 10 Wi-Fi mode (phone plugged in, Wi-Fi on, same network as the PC)
 cargo run -p phonecam-cli -- wifi                  # prints the --serial to use, then unplug
 cargo run -p phonecam-cli -- --serial <ip>:5555 webcam

@@ -42,5 +42,5 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 10. The repo is public: no personal data (emails, device serials, phone models, local paths) in code, docs or commits.
 
 ## Status
-Phase 0 done except the S4 live test. M1 done: tray app with status, connect/reconnect, and the phone as a Windows webcam.
-Next: M2 (device tracking, Wi-Fi mode in the UI), then M3 (rotation, Android 12/14 checks). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.
+M1 done (tag `v0.1.0-m1`). M2 done in code: live device list, Wi-Fi mode, pairing; Wi-Fi is not yet tested on a phone.
+Also done: on-demand camera, live lens/quality/rotation, protocol v2. Next: M3 leftovers (Android 12/14 checks), M4 (DLL in the installer). Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.

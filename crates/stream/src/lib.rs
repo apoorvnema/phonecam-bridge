@@ -4,6 +4,7 @@
 
 pub mod decode;
 pub mod h264;
+pub mod nv12;
 pub mod protocol;
 pub mod session;
 

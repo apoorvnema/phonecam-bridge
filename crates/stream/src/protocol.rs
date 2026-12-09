@@ -1,4 +1,4 @@
-//! Desktop <-> phone wire protocol v1.
+//! Desktop <-> phone wire protocol v2.
 //!
 //! Every message: `[type: u8][length: u32 BE][payload]`.
 //! - Control (`0x01`): UTF-8 JSON, tagged by `"t"`.
@@ -9,7 +9,10 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// `Error.code` the phone sends when the user taps Stop in its notification. Don't reconnect.
+pub const ERROR_STOPPED_BY_USER: &str = "stopped_by_user";
 pub const SOCKET_NAME: &str = "phonecam_bridge";
 
 pub const TYPE_CONTROL: u8 = 0x01;
@@ -61,6 +64,11 @@ pub enum Control {
         camera_id: String,
     },
     StopVideo,
+    /// Phone → desktop (v2): how the phone is held, as Android's `OrientationEventListener`
+    /// reports it, rounded to 0, 90, 180 or 270. Sent on change while streaming.
+    Orientation {
+        degrees: u32,
+    },
     Error {
         code: String,
         message: String,
@@ -188,6 +196,18 @@ mod tests {
             serde_json::to_string(&Control::StopVideo).unwrap(),
             r#"{"t":"StopVideo"}"#
         );
+    }
+
+    #[test]
+    fn parses_v2_phone_messages() {
+        // Exactly what OrientationReporter.kt and CameraService.stopByUser() send.
+        let o: Control = serde_json::from_str(r#"{"t":"Orientation","degrees":90}"#).unwrap();
+        assert_eq!(o, Control::Orientation { degrees: 90 });
+        let e: Control = serde_json::from_str(
+            r#"{"t":"Error","code":"stopped_by_user","message":"Stopped from the phone"}"#,
+        )
+        .unwrap();
+        assert!(matches!(e, Control::Error { code, .. } if code == ERROR_STOPPED_BY_USER));
     }
 
     #[test]

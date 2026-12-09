@@ -10,7 +10,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 
 /**
- * Desktop <-> phone wire protocol v1. Spec: docs/platforms/android.md.
+ * Desktop <-> phone wire protocol v2. Spec: docs/platforms/android.md.
  *
  * Every message: [type: u8][length: u32 big-endian][payload].
  * Control payload: UTF-8 JSON with a "t" field naming the message.
@@ -19,7 +19,7 @@ import java.nio.ByteBuffer
  * Keep in sync with crates/stream/src/protocol.rs and bump VERSION on any change.
  */
 object Protocol {
-    const val VERSION = 1
+    const val VERSION = 2
     const val SOCKET_NAME = "phonecam_bridge"
 
     const val TYPE_CONTROL = 0x01
@@ -30,6 +30,9 @@ object Protocol {
 
     /** Control messages are small; anything bigger is a broken or hostile peer. */
     const val MAX_CONTROL_LEN = 64 * 1024
+
+    /** Error code sent when the user taps Stop in the notification: the desktop must not reconnect. */
+    const val ERROR_STOPPED_BY_USER = "stopped_by_user"
 }
 
 sealed class Incoming {

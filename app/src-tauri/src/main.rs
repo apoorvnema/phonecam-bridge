@@ -4,7 +4,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use phonecam_adb::Adb;
-use phonecam_core::{ConnectionState, Controller, CoreConfig, DeviceInfo, Status, StreamSettings};
+use phonecam_core::{
+    ConnectionState, Controller, CoreConfig, DeviceInfo, QrPairing, Status, StreamSettings,
+    WirelessService,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::image::Image;
@@ -18,19 +21,44 @@ struct AppState {
     core: Arc<Controller>,
 }
 
+/// Runs a blocking core call (adb, network) off the UI thread.
+async fn blocking<T: Send + 'static>(
+    state: &State<'_, AppState>,
+    f: impl FnOnce(&Controller) -> T + Send + 'static,
+) -> Result<T, String> {
+    let core = Arc::clone(&state.core);
+    tauri::async_runtime::spawn_blocking(move || f(&core))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn get_status(state: State<'_, AppState>) -> Status {
     state.core.status()
 }
 
 #[tauri::command]
-async fn list_devices(state: State<'_, AppState>) -> Result<Vec<DeviceInfo>, String> {
-    state.core.devices().map_err(|e| e.to_string())
+fn list_devices(state: State<'_, AppState>) -> Vec<DeviceInfo> {
+    state.core.devices()
 }
 
 #[tauri::command]
-fn connect(state: State<'_, AppState>, serial: String, settings: StreamSettings) {
-    state.core.connect(&serial, settings);
+fn get_settings(state: State<'_, AppState>) -> StreamSettings {
+    state.core.settings()
+}
+
+/// Lens, quality and rotation: applied live while connected.
+#[tauri::command]
+fn set_settings(app: AppHandle, state: State<'_, AppState>, settings: StreamSettings) {
+    state.core.set_settings(settings);
+    if let Some(lens) = app.try_state::<LensItem>() {
+        lens.render(&state.core.settings());
+    }
+}
+
+#[tauri::command]
+fn connect(state: State<'_, AppState>, serial: String) {
+    state.core.connect(&serial);
 }
 
 #[tauri::command]
@@ -41,6 +69,54 @@ fn disconnect(state: State<'_, AppState>) {
 #[tauri::command]
 fn dismiss(state: State<'_, AppState>) {
     state.core.dismiss();
+}
+
+#[tauri::command]
+async fn enable_wifi(state: State<'_, AppState>, serial: String) -> Result<String, String> {
+    blocking(&state, move |c| c.enable_wifi(&serial)).await?
+}
+
+#[tauri::command]
+async fn disable_wifi(state: State<'_, AppState>, addr: String) -> Result<(), String> {
+    blocking(&state, move |c| c.disable_wifi(&addr)).await?
+}
+
+#[tauri::command]
+async fn add_address(state: State<'_, AppState>, addr: String) -> Result<String, String> {
+    blocking(&state, move |c| c.add_address(&addr)).await?
+}
+
+#[tauri::command]
+fn forget(state: State<'_, AppState>, addr: String) {
+    state.core.forget(&addr);
+}
+
+#[tauri::command]
+async fn scan_network(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    blocking(&state, |c| c.scan_network()).await
+}
+
+#[tauri::command]
+async fn wireless_services(state: State<'_, AppState>) -> Result<Vec<WirelessService>, String> {
+    blocking(&state, |c| c.wireless_services()).await?
+}
+
+#[tauri::command]
+async fn pair(state: State<'_, AppState>, addr: String, code: String) -> Result<(), String> {
+    blocking(&state, move |c| c.pair(&addr, &code)).await?
+}
+
+#[tauri::command]
+fn new_qr_pairing(state: State<'_, AppState>) -> Result<QrPairing, String> {
+    state.core.new_qr_pairing()
+}
+
+#[tauri::command]
+async fn wait_qr_pairing(state: State<'_, AppState>, pairing: QrPairing) -> Result<(), String> {
+    blocking(&state, move |c| {
+        c.wait_qr_pairing(&pairing, std::time::Duration::from_secs(90))
+    })
+    .await?
 }
 
 fn main() {
@@ -58,9 +134,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             list_devices,
+            get_settings,
+            set_settings,
             connect,
             disconnect,
-            dismiss
+            dismiss,
+            enable_wifi,
+            disable_wifi,
+            add_address,
+            forget,
+            scan_network,
+            wireless_services,
+            pair,
+            new_qr_pairing,
+            wait_qr_pairing
         ])
         .setup(|app| {
             let core = Arc::new(build_controller(app.handle()));
@@ -73,6 +160,16 @@ fn main() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_window(app),
                     "disconnect" => app.state::<AppState>().core.disconnect(),
+                    "switch_lens" => {
+                        let core = &app.state::<AppState>().core;
+                        let mut s = core.settings();
+                        s.camera = if s.camera == "front" { "back" } else { "front" }.into();
+                        core.set_settings(s);
+                        if let Some(m) = app.try_state::<LensItem>() {
+                            m.render(&core.settings());
+                        }
+                        let _ = app.emit("settings", core.settings());
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -88,6 +185,16 @@ fn main() {
                 })
                 .build(app)?;
 
+            let lens = LensItem(menu.lens.clone());
+            lens.render(&core.settings());
+            app.manage(lens);
+
+            let handle = app.handle().clone();
+            core.subscribe_devices(move |devices| {
+                let _ = handle.emit("devices", devices);
+            });
+            core.start_background();
+
             let handle = app.handle().clone();
             core.subscribe(move |status| {
                 menu.render(status);
@@ -102,14 +209,15 @@ fn main() {
             if std::env::args().any(|a| a == "--connect") {
                 let core = Arc::clone(&core);
                 std::thread::spawn(move || {
+                    // Give track-devices a moment to report.
+                    std::thread::sleep(std::time::Duration::from_secs(2));
                     let ready: Vec<_> = core
                         .devices()
-                        .unwrap_or_default()
                         .into_iter()
                         .filter(|d| d.state == "ready")
                         .collect();
                     match ready.as_slice() {
-                        [one] => core.connect(&one.serial, StreamSettings::default()),
+                        [one] => core.connect(&one.serial),
                         _ => tracing::warn!(
                             count = ready.len(),
                             "--connect needs exactly one ready phone"
@@ -169,7 +277,19 @@ fn build_controller(app: &AppHandle) -> Controller {
     if let Err(e) = &camera {
         tracing::error!(error = %e, "virtual camera unavailable");
     }
-    Controller::new(CoreConfig { adb, apk }, camera)
+    let settings_file = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("settings.json"));
+    Controller::new(
+        CoreConfig {
+            adb,
+            apk,
+            settings_file,
+        },
+        camera,
+    )
 }
 
 fn show_window(app: &AppHandle) {
@@ -184,18 +304,31 @@ struct TrayMenu {
     menu: Menu<Wry>,
     status: MenuItem<Wry>,
     disconnect: MenuItem<Wry>,
+    lens: MenuItem<Wry>,
+}
+
+/// The tray's "Switch to … camera" item, kept in app state so the UI and tray stay in sync.
+struct LensItem(MenuItem<Wry>);
+
+impl LensItem {
+    fn render(&self, s: &StreamSettings) {
+        let other = if s.camera == "front" { "back" } else { "front" };
+        let _ = self.0.set_text(format!("Switch to {other} camera"));
+    }
 }
 
 impl TrayMenu {
     fn new(app: &AppHandle) -> tauri::Result<Self> {
         let status = MenuItem::with_id(app, "status", "Not connected", false, None::<&str>)?;
         let disconnect = MenuItem::with_id(app, "disconnect", "Disconnect", false, None::<&str>)?;
+        let lens = MenuItem::with_id(app, "switch_lens", "Switch camera", true, None::<&str>)?;
         let menu = Menu::with_items(
             app,
             &[
                 &status,
                 &PredefinedMenuItem::separator(app)?,
                 &MenuItem::with_id(app, "show", "Open PhoneCam Bridge", true, None::<&str>)?,
+                &lens,
                 &disconnect,
                 &PredefinedMenuItem::separator(app)?,
                 &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
@@ -205,6 +338,7 @@ impl TrayMenu {
             menu,
             status,
             disconnect,
+            lens,
         })
     }
 

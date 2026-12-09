@@ -28,16 +28,17 @@ Exit: all of the above work on one Windows 11 machine with the **Android 10** te
 M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect` goes Connecting → Connected in ~2 s, and apps get live video at 30 fps. When the companion app is killed, the state goes Reconnecting → Connected in ~2 s. The NSIS installer is 6 MB with the APK and adb inside; the camera DLL isn't included yet (M4).
 
 ### M2 — Devices
-- [ ] Real-time USB device list (plug/unplug, unauthorized, offline).
-- [ ] **Android 10 Wi-Fi mode:** Enable/Disable Wi-Fi mode, remembered IPs auto-reconnect, manual IP entry, opt-in network scan.
-- [ ] Android 11+ wireless devices discovered via mDNS and shown separately.
-- [ ] Pair with a 6-digit code; pair with a QR code.
-- [ ] Remembered devices persist across restarts.
+- [x] Real-time device list via `adb track-devices` (plug/unplug, unauthorized, offline); a reconnect wait ends early when the phone reappears.
+- [x] **Android 10 Wi-Fi mode:** Use over Wi-Fi / Turn off Wi-Fi mode, remembered IPs auto-reconnect (every 15 s), manual IP entry, opt-in network scan (/24, port 5555). A USB session moves to Wi-Fi when the mode is turned on.
+- [x] Android 11+ Wireless-debugging phones found with adb's built-in mDNS and listed in "Add a phone over Wi-Fi".
+- [x] Pair with a 6-digit code; pair with a QR code (generated locally).
+- [x] Remembered devices and camera settings persist across restarts (`settings.json` in the app config folder).
+- [ ] **Live test still to do:** Wi-Fi mode on the Android 10 phone (Wi-Fi was off during testing), and mDNS pairing on an Android 11+ phone (none available). Unit tests cover the parsers.
 
 ### M3 — Companion app + stream
-- [ ] Companion app: camera foreground service, notification with Stop, protocol v1 ([platforms/android.md](platforms/android.md)).
+- [x] Companion app: camera foreground service, notification with Stop (now really stops, no reconnect), protocol v2 ([platforms/android.md](platforms/android.md)).
 - [ ] Connect auto-installs or updates the companion, starts it, and decodes frames (hardware decode when available).
-- [ ] Front/back camera switch without reconnecting; 720p/1080p selection; correct rotation.
+- [x] Front/back camera switch without reconnecting; 720p/1080p selection; rotation (Auto + manual), all live. Verified on the Android 10 test phone: 829/900 live frames while switching lens twice, quality and rotation once. Auto rotation needs a by-eye check with the phone turned.
 - [ ] Works on Android 10, 12 and 14+.
 - [ ] Protocol framing and session logic unit-tested with recorded fixtures (both sides).
 
@@ -45,6 +46,7 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [ ] "PhoneCam Bridge" appears in the Camera app, Teams, Zoom, Chrome and OBS while the app runs.
 - [ ] Placeholder image shown when the phone is not connected.
 - [ ] Camera disappears cleanly when the app quits (no ghost camera).
+- [x] Camera comes back if Windows drops it while the app runs (seen after sleep in `v0.1.0-m1`): 10 s watchdog re-registers it. Needs a by-eye check after a real sleep.
 
 ### M5 — Tray and states
 - [ ] All states from ARCHITECTURE §5 shown in the tray icon, tooltip and window.
@@ -70,7 +72,7 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [ ] Third-party licenses (adb) included; FFmpeg LGPL notice in Linux builds.
 
 ### M1.x — Nice to have
-- [ ] On-demand camera: the phone camera runs only while an app uses the webcam (F12).
+- [x] On-demand camera: the phone camera runs only while an app uses the webcam (F12, [ADR 0009](decisions/0009-camera-on-demand.md)). Verified: on when an app opens the webcam, off 5 s after it closes.
 - [ ] Live preview in the window.
 
 ## Phase 2 — Linux

@@ -61,8 +61,12 @@ pub enum Event {
     ConnectRequested {
         device: String,
     },
-    /// The first decoded frame reached the virtual camera.
-    FirstFrame,
+    /// The session with the phone is up. The phone camera turns on when an app uses the webcam.
+    Ready,
+    /// The phone camera turned on (an app is using the webcam) or off (no app for a few seconds).
+    CameraActive(bool),
+    /// The user tapped Stop in the phone's notification: don't reconnect.
+    StoppedOnPhone,
     /// A live stream broke (cable pulled, phone locked, app killed…).
     StreamLost {
         reason: String,
@@ -98,11 +102,14 @@ pub fn transition(current: &Status, event: Event) -> Status {
             "Starting the camera on your phone. Unlock it if asked.".into(),
             Some(device),
         ),
-        (Connecting | Reconnecting, Event::FirstFrame) => to(
-            Connected,
-            "Your phone is the \"PhoneCam Bridge\" camera. Pick it in any app.".into(),
-            device,
-        ),
+        (Connecting | Reconnecting, Event::Ready) | (Connected, Event::CameraActive(false)) => {
+            to(Connected, IDLE_DETAIL.into(), device)
+        }
+        (Connected, Event::CameraActive(true)) => to(Connected, ACTIVE_DETAIL.into(), device),
+        (Connecting | Connected | Reconnecting, Event::StoppedOnPhone) => Status {
+            detail: "Stopped from the phone. Click Connect to start again.".into(),
+            ..Status::not_connected()
+        },
         (Connected, Event::StreamLost { reason }) => to(
             Reconnecting,
             format!("Lost the phone ({reason}). Retrying…"),
@@ -126,6 +133,10 @@ pub fn transition(current: &Status, event: Event) -> Status {
         _ => current.clone(),
     }
 }
+
+pub const IDLE_DETAIL: &str =
+    "Ready. The phone camera turns on when an app uses the \"PhoneCam Bridge\" camera.";
+pub const ACTIVE_DETAIL: &str = "Camera on: an app is using \"PhoneCam Bridge\".";
 
 /// How long to wait before reconnect attempt `attempt` (1-based): 1, 2, 4, 8, then 15 s.
 pub fn backoff(attempt: u32) -> Duration {
@@ -161,7 +172,7 @@ mod tests {
         let s = transition(&Status::default(), connect());
         assert_eq!(s.state, Connecting);
         assert_eq!(s.device.as_deref(), Some("0123abcd"));
-        let s = transition(&s, Event::FirstFrame);
+        let s = transition(&s, Event::Ready);
         assert_eq!(s.state, Connected);
         assert_eq!(s.device.as_deref(), Some("0123abcd"));
         assert_eq!(
@@ -189,7 +200,7 @@ mod tests {
 
     #[test]
     fn lost_stream_reconnects_then_recovers_or_gives_up() {
-        let live = apply(&Status::default(), [connect(), Event::FirstFrame]);
+        let live = apply(&Status::default(), [connect(), Event::Ready]);
         let lost = transition(
             &live,
             Event::StreamLost {
@@ -201,7 +212,7 @@ mod tests {
         let retry = transition(&lost, Event::RetryStarted { attempt: 3 });
         assert_eq!(retry.state, Reconnecting);
         assert!(retry.detail.contains("attempt 3"));
-        assert_eq!(transition(&retry, Event::FirstFrame).state, Connected);
+        assert_eq!(transition(&retry, Event::Ready).state, Connected);
         let gone = transition(
             &retry,
             Event::RetriesExhausted {
@@ -216,14 +227,44 @@ mod tests {
     #[test]
     fn events_that_do_not_apply_are_ignored() {
         let idle = Status::default();
-        assert_eq!(transition(&idle, Event::FirstFrame), idle);
+        assert_eq!(transition(&idle, Event::Ready), idle);
         assert_eq!(
             transition(&idle, Event::StreamLost { reason: "x".into() }),
             idle
         );
-        let live = apply(&idle, [connect(), Event::FirstFrame]);
+        let live = apply(&idle, [connect(), Event::Ready]);
         assert_eq!(transition(&live, connect()), live, "already connected");
         assert_eq!(transition(&live, Event::Dismissed), live);
+    }
+
+    #[test]
+    fn camera_activity_only_changes_the_detail() {
+        let ready = apply(&Status::default(), [connect(), Event::Ready]);
+        assert_eq!(ready.detail, IDLE_DETAIL);
+        let on = transition(&ready, Event::CameraActive(true));
+        assert_eq!((on.state, on.detail.as_str()), (Connected, ACTIVE_DETAIL));
+        assert_eq!(transition(&on, Event::CameraActive(false)), ready);
+        assert_eq!(
+            transition(&Status::default(), Event::CameraActive(true)),
+            Status::default()
+        );
+    }
+
+    #[test]
+    fn stop_on_phone_ends_without_reconnecting() {
+        for events in [
+            vec![connect()],
+            vec![connect(), Event::Ready],
+            vec![
+                connect(),
+                Event::Ready,
+                Event::StreamLost { reason: "x".into() },
+            ],
+        ] {
+            let s = transition(&apply(&Status::default(), events), Event::StoppedOnPhone);
+            assert_eq!(s.state, NotConnected);
+            assert!(s.detail.contains("Stopped from the phone"));
+        }
     }
 
     #[test]

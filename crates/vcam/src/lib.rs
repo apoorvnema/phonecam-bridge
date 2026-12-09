@@ -23,6 +23,11 @@ pub trait VirtualCamera: Send {
     fn consumer(&mut self) -> Option<ConsumerState>;
     /// Publishes a frame. Returns `false` if no app has opened the camera yet.
     fn push_frame(&mut self, frame: &Nv12Frame) -> Result<bool, BoxError>;
+    /// Whether the OS still lists the camera. Windows can drop it (for example across sleep or a
+    /// Frame Server restart); the owner then registers a new one.
+    fn is_listed(&mut self) -> bool {
+        true
+    }
 }
 
 /// Registers this platform's virtual camera.

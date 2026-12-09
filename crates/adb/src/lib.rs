@@ -8,6 +8,12 @@
 //! 2. the bundled copy next to the executable, or in `third_party/adb/`
 //! 3. `adb` on `PATH` (developer machines)
 
+pub mod track;
+pub mod wireless;
+
+pub use track::DeviceTracker;
+pub use wireless::{MdnsKind, MdnsService};
+
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -90,7 +96,7 @@ impl Adb {
         self.serial.as_deref()
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub(crate) fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&self.path);
         if let Some(s) = &self.serial {
             cmd.args(["-s", s]);
@@ -301,7 +307,8 @@ pub fn parse_devices(text: &str) -> Vec<Device> {
             let model = parts
                 .find_map(|kv| kv.strip_prefix("model:"))
                 .map(|m| m.replace('_', " "));
-            let transport = if serial.contains(':') {
+            // `ip:port` (tcpip / manual connect) or `adb-…._adb-tls-connect._tcp` (mDNS).
+            let transport = if serial.contains(':') || serial.contains("._adb-tls-connect.") {
                 Transport::Tcp
             } else {
                 Transport::Usb

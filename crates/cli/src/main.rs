@@ -75,6 +75,17 @@ enum Cmd {
         #[arg(long, default_value_t = 300)]
         seconds: u64,
     },
+    /// Run the full bridge (the same core the tray app uses) without a window: on-demand camera,
+    /// reconnects, live setting changes. `--at 10=camera:front` changes a setting 10 s in;
+    /// keys: camera, size (1920x1080), rotation (auto/0/90/180/270).
+    Bridge {
+        #[arg(long, default_value = default_apk())]
+        apk: PathBuf,
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+        #[arg(long = "at")]
+        changes: Vec<String>,
+    },
     /// Switch a USB-connected phone to Wi-Fi (`adb tcpip`), then connect to it over the network.
     /// Unplug the cable afterwards. Lasts until the phone reboots. `--off` switches back to USB.
     Wifi {
@@ -157,6 +168,20 @@ fn main() -> Result<()> {
                     seconds,
                     switch: false,
                 },
+            )
+        }
+        Cmd::Bridge {
+            apk,
+            seconds,
+            changes,
+        } => {
+            let device = pick_device(&adb, cli.serial.as_deref())?;
+            bridge(
+                adb,
+                device.serial().unwrap_or_default(),
+                apk,
+                seconds,
+                &changes,
             )
         }
         Cmd::Wifi { port, off } => {
@@ -392,6 +417,73 @@ fn devices(adb: &Adb) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn bridge(adb: Adb, serial: &str, apk: PathBuf, seconds: u64, changes: &[String]) -> Result<()> {
+    use phonecam_core::{Controller, CoreConfig, Rotation};
+    let mut plan: Vec<(u64, String, String)> = changes
+        .iter()
+        .map(|c| {
+            let (t, kv) = c
+                .split_once('=')
+                .context("--at looks like 10=camera:front")?;
+            let (k, v) = kv
+                .split_once(':')
+                .context("--at looks like 10=camera:front")?;
+            Ok((t.parse()?, k.to_owned(), v.to_owned()))
+        })
+        .collect::<Result<_>>()?;
+    plan.sort();
+
+    let camera = phonecam_vcam::start_virtual_camera().map_err(|e| e.to_string());
+    let core = Controller::new(
+        CoreConfig {
+            adb,
+            apk: apk.is_file().then_some(apk),
+            settings_file: None,
+        },
+        camera,
+    );
+    let t0 = Instant::now();
+    core.subscribe(move |s| {
+        println!(
+            "[{:5.1}s] {}: {}",
+            t0.elapsed().as_secs_f32(),
+            s.state.label(),
+            s.detail
+        )
+    });
+    core.start_background(); // device tracking + camera watchdog, as in the app
+    core.connect(serial);
+    for (at, key, value) in plan {
+        std::thread::sleep(Duration::from_secs(at).saturating_sub(t0.elapsed()));
+        let mut s = core.settings();
+        match key.as_str() {
+            "camera" => s.camera = value.clone(),
+            "size" => (s.width, s.height) = parse_size(&value)?,
+            "rotation" => {
+                s.rotation =
+                    serde_json_rotation(&value).context("rotation is auto, 0, 90, 180 or 270")?
+            }
+            other => bail!("unknown setting {other:?}"),
+        }
+        println!("[{:5.1}s] set {key} = {value}", t0.elapsed().as_secs_f32());
+        core.set_settings(s);
+    }
+    std::thread::sleep(Duration::from_secs(seconds).saturating_sub(t0.elapsed()));
+    core.shutdown();
+    return Ok(());
+
+    fn serde_json_rotation(v: &str) -> Option<Rotation> {
+        Some(match v {
+            "auto" => Rotation::Auto,
+            "0" => Rotation::R0,
+            "90" => Rotation::R90,
+            "180" => Rotation::R180,
+            "270" => Rotation::R270,
+            _ => return None,
+        })
+    }
 }
 
 /// Android 10 Wi-Fi mode (ADR 0007). Running this command is the explicit user action.

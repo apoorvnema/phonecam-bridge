@@ -104,6 +104,7 @@ cargo run -p phonecam-cli -- vcam-probe          # automated check (run while `v
 - **USB:** adb uses Windows' built-in WinUSB driver, which most modern phones bind to automatically. The Android 10 test phone works over USB.
 
 ## Windows-specific gotchas
+- **The camera can vanish while the app runs.** Seen 2026-12-09: after the PC slept, Windows stopped listing the session-lifetime camera, though the app kept running. `core` checks every 10 s (`VirtualCamera::is_listed`, a device enumeration) and registers a new camera if it's gone. Apps have to reopen the camera after that.
 - **Windows N editions** have no Media Foundation until the free *Media Feature Pack* is installed. Detect it and explain this.
 - Some apps cache the camera list at launch. Tell users to restart the app if the camera doesn't appear.
 - Windows camera privacy settings (*Settings → Privacy → Camera*) apply to virtual cameras too.

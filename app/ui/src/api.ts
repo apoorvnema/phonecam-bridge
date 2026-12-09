@@ -22,8 +22,12 @@ export interface DeviceInfo {
   serial: string;
   model: string | null;
   transport: "usb" | "wifi";
+  /** "ready" | "unauthorized" | "offline" | "away" | adb's own word */
   state: string;
+  remembered: boolean;
 }
+
+export type Rotation = "auto" | "0" | "90" | "180" | "270";
 
 export interface StreamSettings {
   camera: string;
@@ -31,16 +35,44 @@ export interface StreamSettings {
   height: number;
   fps: number;
   bitrate: number;
+  rotation: Rotation;
+}
+
+export interface WirelessService {
+  name: string;
+  kind: "pairing" | "connect";
+  addr: string;
+}
+
+export interface QrPairing {
+  name: string;
+  password: string;
+  svg: string;
 }
 
 export const getStatus = () => invoke<Status>("get_status");
 export const listDevices = () => invoke<DeviceInfo[]>("list_devices");
-export const connect = (serial: string, settings: StreamSettings) =>
-  invoke<void>("connect", { serial, settings });
+export const getSettings = () => invoke<StreamSettings>("get_settings");
+export const setSettings = (settings: StreamSettings) => invoke<void>("set_settings", { settings });
+export const connect = (serial: string) => invoke<void>("connect", { serial });
 export const disconnect = () => invoke<void>("disconnect");
 export const dismiss = () => invoke<void>("dismiss");
+export const enableWifi = (serial: string) => invoke<string>("enable_wifi", { serial });
+export const disableWifi = (addr: string) => invoke<void>("disable_wifi", { addr });
+export const addAddress = (addr: string) => invoke<string>("add_address", { addr });
+export const forget = (addr: string) => invoke<void>("forget", { addr });
+export const scanNetwork = () => invoke<string[]>("scan_network");
+export const wirelessServices = () => invoke<WirelessService[]>("wireless_services");
+export const pair = (addr: string, code: string) => invoke<void>("pair", { addr, code });
+export const newQrPairing = () => invoke<QrPairing>("new_qr_pairing");
+export const waitQrPairing = (pairing: QrPairing) => invoke<void>("wait_qr_pairing", { pairing });
+
 export const onStatus = (f: (s: Status) => void): Promise<UnlistenFn> =>
   listen<Status>("status", (e) => f(e.payload));
+export const onDevices = (f: (d: DeviceInfo[]) => void): Promise<UnlistenFn> =>
+  listen<DeviceInfo[]>("devices", (e) => f(e.payload));
+export const onSettings = (f: (s: StreamSettings) => void): Promise<UnlistenFn> =>
+  listen<StreamSettings>("settings", (e) => f(e.payload));
 
 export const LABELS: Record<ConnectionState, string> = {
   not_connected: "Not connected",

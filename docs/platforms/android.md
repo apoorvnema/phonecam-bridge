@@ -6,7 +6,9 @@
 
 ## What the user sees
 Nothing to set up by hand. The desktop app installs, updates and starts the companion over adb.
-While streaming, the phone shows a **"PhoneCam Bridge is using the camera"** notification with a **Stop** button. Android requires this, and it's also good for privacy.
+While connected, the phone shows a **"PhoneCam Bridge is using the camera"** notification with a **Stop** button. Android requires this, and it's also good for privacy. It uses a silent channel at *default* importance (`camera_in_use`), because low-importance notifications get folded away on some phones. On MIUI, the per-app notification filter may still put it in the "unimportant" section.
+
+**Stop** really stops: the phone sends `Error{code:"stopped_by_user"}`, hangs up and releases the camera, and the desktop shows "Stopped from the phone" **without reconnecting**.
 The app has no launcher UI beyond a small "connect from your PC" info screen.
 
 ## Connect sequence (desktop side, `crates/stream`)
@@ -22,11 +24,13 @@ sequenceDiagram
     end
     D->>A: shell am start -n .../.StartActivity   (starts the camera foreground service)
     D->>A: forward tcp:<free port> localabstract:phonecam_bridge
-    D->>P: Hello { protocol: 1 }
-    P-->>D: HelloAck { protocol: 1, app_version, cameras[] }
-    D->>P: StartVideo { camera_id, 1280x720, 30 fps, 6 Mbps }
-    P-->>D: StreamInfo { width, height, rotation } then Video packets…
-    D->>P: StopVideo  (on Disconnect: the service stops and releases the camera)
+    D->>P: Hello { protocol: 2 }
+    P-->>D: HelloAck { protocol: 2, app_version, cameras[] }
+    Note over D,P: Connected. Camera stays OFF until an app opens the webcam.
+    D->>P: StartVideo { camera_id, 1280x720, 30 fps, 6 Mbps }   (an app opened "PhoneCam Bridge")
+    P-->>D: StreamInfo { width, height, rotation, facing } then Video packets, Orientation…
+    D->>P: StopVideo   (no app for 5 s: camera off, session stays)
+    D->>P: StopVideo + hang up   (Disconnect: the service stops and releases everything)
 ```
 
 ## Inside the app
@@ -40,7 +44,7 @@ sequenceDiagram
 
 The app never opens a network port itself. All traffic goes through adb.
 
-## Wire protocol v1
+## Wire protocol v2
 Every message: `[type: u8][length: u32 BE][payload]`.
 
 | type | Direction | Payload |
@@ -53,16 +57,18 @@ Control messages:
 |---|---|---|
 | `Hello` | PC → phone | `protocol`, `desktop_version` |
 | `HelloAck` | phone → PC | `protocol`, `app_version`, `cameras: [{id, facing, sizes[], fps[]}]` |
-| `StartVideo` | PC → phone | `camera_id`, `width`, `height`, `fps`, `bitrate` |
-| `StreamInfo` | phone → PC | actual `width`, `height`, `rotation` (0/90/180/270) |
+| `StartVideo` | PC → phone | `camera_id`, `width`, `height`, `fps`, `bitrate`. Sent again while streaming, it restarts the encoder in place (quality change without reconnecting; ~3–5 s on the test phone). |
+| `StreamInfo` | phone → PC | actual `width`, `height`, `rotation` (the sensor orientation: 0/90/180/270), `facing` |
 | `SwitchCamera` | PC → phone | `camera_id` (no reconnect needed) |
-| `StopVideo` | PC → phone | — |
-| `Error` | phone → PC | `code` (`camera_busy`, `camera_denied`, `encoder_failed`…), `message` |
+| `StopVideo` | PC → phone | Camera off; the session stays open |
+| `Orientation` (v2) | phone → PC | `degrees`: how the phone is held (0/90/180/270, from `OrientationEventListener`), sent on change while streaming |
+| `Error` | phone → PC | `code` (`camera_busy`, `camera_denied`, `encoder_failed`, `stopped_by_user` (v2: don't reconnect)…), `message` |
 
 Rules:
 - **`protocol` mismatch** → the desktop reinstalls its bundled APK and retries once.
 - Any protocol change: bump `PROTOCOL_VERSION` in both `android/` and `crates/stream`, and update this table.
-- The desktop rotates frames by `rotation` during NV12 conversion. The webcam output is always upright landscape.
+- The desktop rotates frames (`crates/stream/src/nv12.rs`) and letterboxes them into the size the app asked for. Rotation **Auto** = Android's photo formula: back `(sensor + held) % 360`, front `(sensor − held) % 360`. Manual 0/90/180/270 overrides it.
+- v1 → v2 (2026-12-09): added `Orientation`, `facing` in `StreamInfo`, the `stopped_by_user` code, and `StopVideo` keeping the session. The companion `versionCode` went to 3, so the desktop updates older installs automatically.
 
 ## Version gotchas (Android 10 → latest)
 | Version | Gotcha | Handling |

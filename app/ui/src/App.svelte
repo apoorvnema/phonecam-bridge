@@ -1,56 +1,101 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import {
-    LABELS,
-    canConnect,
-    connect,
-    disconnect,
-    dismiss,
-    getStatus,
-    listDevices,
-    onStatus,
-    type DeviceInfo,
-    type Status,
-  } from "./api";
+  import * as api from "./api";
+  import type { DeviceInfo, QrPairing, Status, StreamSettings, WirelessService } from "./api";
+  import { LABELS, canConnect } from "./api";
 
   let status = $state<Status>({ state: "not_connected", detail: "", device: null });
   let devices = $state<DeviceInfo[]>([]);
-  let adbError = $state<string | null>(null);
-  let camera = $state("back");
-  let size = $state("1280x720");
+  let settings = $state<StreamSettings | null>(null);
+  let busy = $state<string | null>(null); // what's running, e.g. "wifi:0123abcd"
+  let notice = $state<{ text: string; error: boolean } | null>(null);
+
+  // "Add a phone over Wi-Fi" panel
+  let showAdd = $state(false);
+  let address = $state("");
+  let services = $state<WirelessService[]>([]);
+  let pairCode = $state<Record<string, string>>({});
+  let qr = $state<QrPairing | null>(null);
 
   const idle = $derived(canConnect(status.state));
+  const quality = $derived(settings ? `${settings.width}x${settings.height}` : "1280x720");
 
-  async function refresh() {
+  function say(text: string, error = false) {
+    notice = { text, error };
+  }
+
+  /** Runs an action, showing progress on `key` and any error as a notice. */
+  async function run<T>(key: string, f: () => Promise<T>, done?: (v: T) => string | void) {
+    busy = key;
+    notice = null;
     try {
-      devices = await listDevices();
-      adbError = null;
+      const v = await f();
+      const msg = done?.(v);
+      if (msg) say(msg);
     } catch (e) {
-      adbError = String(e);
+      say(String(e), true);
+    } finally {
+      busy = null;
     }
   }
 
-  function start(serial: string) {
-    const [width, height] = size.split("x").map(Number);
-    connect(serial, { camera, width, height, fps: 30, bitrate: width >= 1920 ? 10_000_000 : 6_000_000 });
+  function update(change: Partial<StreamSettings>) {
+    if (!settings) return;
+    const next = { ...settings, ...change };
+    if (change.width) next.bitrate = change.width >= 1920 ? 10_000_000 : 6_000_000;
+    settings = next;
+    api.setSettings(next);
+  }
+
+  function setQuality(v: string) {
+    const [width, height] = v.split("x").map(Number);
+    update({ width, height });
   }
 
   function deviceHint(d: DeviceInfo): string | null {
-    if (d.state === "unauthorized") return "Accept the “Allow USB debugging?” prompt on the phone.";
-    if (d.state === "offline") return "The phone is offline. Reconnect the cable.";
-    return null;
+    switch (d.state) {
+      case "unauthorized":
+        return "Accept the “Allow USB debugging?” prompt on the phone.";
+      case "offline":
+        return "The phone is offline. Reconnect the cable or check Wi-Fi.";
+      case "away":
+        return "Not reachable right now. It reconnects by itself when it's back on this network.";
+      default:
+        return null;
+    }
+  }
+
+  async function refreshServices() {
+    try {
+      services = await api.wirelessServices();
+    } catch (e) {
+      services = [];
+    }
+  }
+
+  async function startQr() {
+    qr = await api.newQrPairing();
+    await run("qr", () => api.waitQrPairing(qr!), () => "Paired. The phone appears in the list once it connects.");
+    qr = null;
   }
 
   onMount(() => {
-    getStatus().then((s) => (status = s));
-    const unlisten = onStatus((s) => (status = s));
-    refresh();
-    // M2 replaces this poll with adb track-devices events.
-    const timer = setInterval(refresh, 2000);
-    return () => {
-      clearInterval(timer);
-      unlisten.then((f) => f());
-    };
+    api.getStatus().then((s) => (status = s));
+    api.getSettings().then((s) => (settings = s));
+    api.listDevices().then((d) => (devices = d));
+    const off = [
+      api.onStatus((s) => (status = s)),
+      api.onDevices((d) => (devices = d)),
+      api.onSettings((s) => (settings = s)),
+    ];
+    return () => off.forEach((p) => p.then((f) => f()));
+  });
+
+  $effect(() => {
+    if (!showAdd) return;
+    refreshServices();
+    const t = setInterval(refreshServices, 3000);
+    return () => clearInterval(t);
   });
 </script>
 
@@ -63,48 +108,93 @@
       {#if status.detail}<p>{status.detail}</p>{/if}
     </div>
     {#if !idle}
-      <button onclick={disconnect}>Disconnect</button>
+      <button onclick={api.disconnect}>Disconnect</button>
     {:else if status.state === "error" || status.state === "disconnected"}
-      <button onclick={dismiss}>Dismiss</button>
+      <button onclick={api.dismiss}>Dismiss</button>
     {/if}
   </section>
 
-  <section class="card">
-    <h2>Camera</h2>
-    <div class="row">
-      <label>
-        Lens
-        <select bind:value={camera} disabled={!idle}>
-          <option value="back">Back</option>
-          <option value="front">Front</option>
-        </select>
-      </label>
-      <label>
-        Quality
-        <select bind:value={size} disabled={!idle}>
-          <option value="1280x720">720p</option>
-          <option value="1920x1080">1080p</option>
-        </select>
-      </label>
-    </div>
-  </section>
+  {#if notice}
+    <p class="notice" class:error={notice.error}>
+      {notice.text} <button class="link" onclick={() => (notice = null)}>✕</button>
+    </p>
+  {/if}
+
+  {#if settings}
+    <section class="card">
+      <h2>Camera <span class="hint">changes apply right away</span></h2>
+      <div class="row">
+        <label>
+          Lens
+          <select value={settings.camera} onchange={(e) => update({ camera: e.currentTarget.value })}>
+            <option value="back">Back</option>
+            <option value="front">Front</option>
+          </select>
+        </label>
+        <label>
+          Quality
+          <select value={quality} onchange={(e) => setQuality(e.currentTarget.value)}>
+            <option value="1280x720">720p</option>
+            <option value="1920x1080">1080p</option>
+          </select>
+        </label>
+        <label>
+          Rotation
+          <select
+            value={settings.rotation}
+            onchange={(e) => update({ rotation: e.currentTarget.value as StreamSettings["rotation"] })}
+          >
+            <option value="auto">Auto</option>
+            <option value="0">0°</option>
+            <option value="90">90°</option>
+            <option value="180">180°</option>
+            <option value="270">270°</option>
+          </select>
+        </label>
+      </div>
+    </section>
+  {/if}
 
   <section class="card">
     <h2>Phones</h2>
-    {#if adbError}
-      <p class="warn">Couldn't run adb: {adbError}</p>
-    {:else if devices.length === 0}
+    {#if devices.length === 0}
       <p class="muted">
-        No phone found. Plug it in with USB debugging on (Settings → Developer options).
+        No phone found. Plug it in with USB debugging on (Settings → Developer options), or add
+        one over Wi-Fi below.
       </p>
     {/if}
     <ul>
       {#each devices as d (d.serial)}
         <li>
-          <div>
+          <div class="grow">
             <strong>{d.model ?? "Android phone"}</strong>
             <span class="tag">{d.transport === "usb" ? "USB" : "Wi-Fi"}</span>
-            {#if deviceHint(d)}<p class="warn">{deviceHint(d)}</p>{/if}
+            {#if d.transport === "wifi"}<span class="muted small">{d.serial}</span>{/if}
+            {#if deviceHint(d)}<p class="warn small">{deviceHint(d)}</p>{/if}
+            <div class="actions">
+              {#if d.transport === "usb" && d.state === "ready"}
+                <button
+                  class="link"
+                  disabled={busy !== null}
+                  title="Android 10: lets this phone connect over Wi-Fi until it restarts"
+                  onclick={() =>
+                    run(`wifi:${d.serial}`, () => api.enableWifi(d.serial), (addr) =>
+                      `Wi-Fi mode is on (${addr}). You can unplug the cable.`)}
+                >
+                  {busy === `wifi:${d.serial}` ? "Turning on Wi-Fi mode…" : "Use over Wi-Fi"}
+                </button>
+              {/if}
+              {#if d.transport === "wifi" && d.remembered}
+                {#if d.serial.endsWith(":5555") && d.state === "ready"}
+                  <button
+                    class="link"
+                    disabled={busy !== null}
+                    onclick={() => run(`off:${d.serial}`, () => api.disableWifi(d.serial), () => "Wi-Fi mode is off.")}
+                  >Turn off Wi-Fi mode</button>
+                {/if}
+                <button class="link" onclick={() => api.forget(d.serial)}>Forget</button>
+              {/if}
+            </div>
           </div>
           {#if status.device === d.serial && !idle}
             <span class="muted">{LABELS[status.state]}</span>
@@ -112,24 +202,93 @@
             <button
               class="primary"
               disabled={!idle || d.state !== "ready"}
-              onclick={() => start(d.serial)}>Connect</button>
+              onclick={() => api.connect(d.serial)}>Connect</button
+            >
           {/if}
         </li>
       {/each}
     </ul>
   </section>
 
+  <section class="card">
+    <button class="link heading" onclick={() => (showAdd = !showAdd)}>
+      {showAdd ? "▾" : "▸"} Add a phone over Wi-Fi
+    </button>
+    {#if showAdd}
+      <div class="add">
+        <h3>Android 11 and newer</h3>
+        <p class="muted small">
+          On the phone: Developer options → <b>Wireless debugging</b> → on. Then pair once with a
+          code or QR code. Phones with Wireless debugging on appear here.
+        </p>
+        {#each services as s (s.name + s.addr)}
+          <div class="row service">
+            <span class="grow">{s.name} <span class="muted small">{s.addr}</span></span>
+            {#if s.kind === "pairing"}
+              <input placeholder="6-digit code" maxlength="6" bind:value={pairCode[s.addr]} />
+              <button
+                disabled={busy !== null || (pairCode[s.addr] ?? "").length !== 6}
+                onclick={() => run(`pair:${s.addr}`, () => api.pair(s.addr, pairCode[s.addr]), () => "Paired.")}
+                >Pair</button
+              >
+            {:else}
+              <span class="muted small">paired</span>
+            {/if}
+          </div>
+        {:else}
+          <p class="muted small">None found yet.</p>
+        {/each}
+        {#if qr}
+          <div class="qr">
+            {@html qr.svg}
+            <p class="small">On the phone: Wireless debugging → <b>Pair device with QR code</b>, then scan this.</p>
+          </div>
+        {:else}
+          <button disabled={busy !== null} onclick={startQr}>Pair with QR code</button>
+        {/if}
+
+        <h3>Android 10</h3>
+        <p class="muted small">
+          Android 10 has no Wireless debugging. Plug the phone in once and click <b>Use over Wi-Fi</b>
+          in the list above. That lasts until the phone restarts.
+        </p>
+        <div class="row">
+          <input class="grow" placeholder="Phone IP, e.g. 192.168.1.23" bind:value={address} />
+          <button
+            disabled={busy !== null || !address.trim()}
+            onclick={() => run("addr", () => api.addAddress(address), (a) => { address = ""; return `Added ${a}.`; })}
+            >Add</button
+          >
+        </div>
+        <button
+          disabled={busy !== null}
+          title="Looks for phones in Wi-Fi mode on this PC's network (port 5555)"
+          onclick={() =>
+            run("scan", () => api.scanNetwork(), (found) =>
+              found.length ? `Found ${found.join(", ")}.` : "No phones in Wi-Fi mode found on this network.")}
+        >
+          {busy === "scan" ? "Scanning…" : "Scan this network"}
+        </button>
+      </div>
+    {/if}
+  </section>
+
   <p class="muted footer">
-    Closing this window keeps the camera running. Quit from the tray icon.
+    The phone camera is on only while an app uses “PhoneCam Bridge”. Closing this window keeps
+    the bridge running; quit from the tray icon.
   </p>
 </main>
 
 <style>
   main { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 8px; }
+  h2 .hint { text-transform: none; letter-spacing: 0; font-weight: normal; margin-left: 6px; }
+  h3 { font-size: 13px; margin: 12px 0 2px; }
   p { margin: 4px 0 0; }
   .muted { color: var(--muted); }
+  .small { font-size: 12px; }
   .warn { color: #d97706; }
+  .grow { flex: 1; min-width: 0; }
   .card, .status {
     background: var(--card);
     border: 1px solid var(--border);
@@ -145,11 +304,28 @@
   .disconnected .dot { background: #f97316; }
   .error .dot { background: #ef4444; }
   @keyframes pulse { 50% { opacity: 0.35; } }
-  .row { display: flex; gap: 16px; }
+  .notice { margin: 0; padding: 8px 12px; border-radius: 8px; background: #dcfce7; color: #14532d; }
+  .notice.error { background: #fee2e2; color: #7f1d1d; }
+  .row { display: flex; gap: 12px; align-items: center; }
   label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
   li:first-child { border-top: none; }
-  .tag { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin-left: 6px; color: var(--muted); }
+  .tag { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin: 0 6px; color: var(--muted); }
+  .actions { display: flex; gap: 12px; margin-top: 2px; }
+  button.link { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
+  button.link.heading { font-size: 13px; font-weight: 600; color: var(--text); }
+  .add { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .add .row { width: 100%; }
+  .service { padding: 4px 0; }
+  input {
+    font: inherit;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+  }
+  .qr { background: #fff; color: #111; padding: 10px; border-radius: 8px; text-align: center; }
   .footer { font-size: 12px; text-align: center; }
 </style>

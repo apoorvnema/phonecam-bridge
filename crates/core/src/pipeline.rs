@@ -1,19 +1,51 @@
-//! One streaming session: phone → H.264 → decoder → virtual camera. Runs on the worker thread
-//! until it is stopped or the stream breaks. Everything stays in memory.
+//! One session with the phone: phone → H.264 → decoder → rotate/fit → virtual camera.
+//!
+//! - **On demand:** the phone camera runs only while an app uses the webcam (`consumer_active`).
+//!   Connected but unused, the phone just keeps an idle socket open.
+//! - **Live settings:** lens, quality and rotation change without reconnecting.
+//! - A reader thread owns the socket; this loop reacts to messages, the camera and settings.
+//!
+//! Everything stays in memory.
 
 use phonecam_adb::Adb;
-use phonecam_stream::decode::{scale_nv12, DecodeError};
+use phonecam_stream::decode::DecodeError;
+use phonecam_stream::protocol::ERROR_STOPPED_BY_USER;
 use phonecam_stream::{
-    new_decoder, Control, ControlSender, Message, Session, SessionOptions, StreamError,
+    new_decoder, nv12, CameraInfo, Control, ControlSender, Decoder, Message, Session,
+    SessionOptions, StreamError,
 };
-use phonecam_vcam::{BoxError, Nv12Frame, VirtualCamera};
+use phonecam_vcam::{BoxError, ConsumerState, Nv12Frame, VirtualCamera};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// What to ask the phone for.
+/// Keep the phone camera on this long after the last app stops using the webcam, so apps that
+/// briefly close and reopen it (when changing resolution, say) don't restart the phone camera.
+pub const IDLE_GRACE: Duration = Duration::from_secs(5);
+/// A streaming phone that sends nothing for this long counts as lost. Restarting the encoder for a new
+/// quality takes up to ~4 s on the Android 10 test phone.
+pub const SILENCE_LIMIT: Duration = Duration::from_secs(8);
+
+/// How to turn the picture. `Auto` uses the phone's sensor and how the phone is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Rotation {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "0")]
+    R0,
+    #[serde(rename = "90")]
+    R90,
+    #[serde(rename = "180")]
+    R180,
+    #[serde(rename = "270")]
+    R270,
+}
+
+/// What to ask the phone for. Every field can change while connected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamSettings {
     /// "back", "front", or a camera id.
@@ -22,6 +54,8 @@ pub struct StreamSettings {
     pub height: u32,
     pub fps: u32,
     pub bitrate: u32,
+    #[serde(default)]
+    pub rotation: Rotation,
 }
 
 impl Default for StreamSettings {
@@ -32,7 +66,33 @@ impl Default for StreamSettings {
             height: 720,
             fps: 30,
             bitrate: 6_000_000,
+            rotation: Rotation::Auto,
         }
+    }
+}
+
+/// Settings shared with the UI; `version` bumps on every change so the session notices.
+#[derive(Default)]
+pub struct LiveSettings {
+    pub settings: Mutex<StreamSettings>,
+    pub version: AtomicU64,
+}
+
+impl LiveSettings {
+    pub fn new(settings: StreamSettings) -> Self {
+        Self {
+            settings: Mutex::new(settings),
+            version: AtomicU64::new(0),
+        }
+    }
+
+    pub fn get(&self) -> StreamSettings {
+        self.settings.lock().unwrap().clone()
+    }
+
+    pub fn set(&self, s: StreamSettings) {
+        *self.settings.lock().unwrap() = s;
+        self.version.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -50,12 +110,22 @@ pub enum PipelineError {
     NoSuchCamera(String),
     #[error("the phone reported {code}: {message}")]
     Phone { code: String, message: String },
+    #[error("the phone stopped sending video")]
+    Silent,
+    #[error("stopped from the phone")]
+    StoppedOnPhone,
+}
+
+/// What the session reports to the controller.
+pub(crate) enum SessionEvent {
+    Ready,
+    CameraActive(bool),
 }
 
 pub(crate) struct SessionContext<'a> {
     pub adb: &'a Adb,
     pub apk: Option<&'a PathBuf>,
-    pub settings: &'a StreamSettings,
+    pub live: &'a LiveSettings,
     pub camera: &'a Mutex<Option<Box<dyn VirtualCamera>>>,
     pub stop: &'a AtomicBool,
     /// Filled with a sender while connected, so `disconnect` can close the socket at once.
@@ -65,78 +135,302 @@ pub(crate) struct SessionContext<'a> {
 /// Returns `Ok(())` when stopped on request, `Err` when the session failed or broke.
 pub(crate) fn run_session(
     cx: &SessionContext<'_>,
-    on_first_frame: &mut dyn FnMut(),
+    events: &mut dyn FnMut(SessionEvent),
 ) -> Result<(), PipelineError> {
     let opts = SessionOptions {
         apk: cx.apk.cloned(),
         ..Default::default()
     };
-    let mut session = Session::connect(cx.adb, &opts)?;
+    let session = Session::connect(cx.adb, &opts)?;
+    let cameras = session.cameras.clone();
+    let mut ctl = session.sender()?;
     *cx.sender.lock().unwrap() = Some(session.sender()?);
-    if cx.stop.load(Ordering::SeqCst) {
-        return Ok(());
-    }
-    let s = cx.settings;
-    let cam = session
-        .find_camera(&s.camera)
-        .ok_or_else(|| PipelineError::NoSuchCamera(s.camera.clone()))?
-        .clone();
-    session.send(&Control::StartVideo {
-        camera_id: cam.id,
-        width: s.width,
-        height: s.height,
-        fps: s.fps,
-        bitrate: s.bitrate,
-    })?;
-    // A phone that goes silent for 5 s counts as lost.
-    session.set_read_timeout(Some(Duration::from_secs(5)))?;
+    session.set_read_timeout(None)?;
 
-    let mut decoder = None;
-    let mut live = false;
-    loop {
-        let msg = match session.recv() {
-            Ok(m) => m,
-            Err(_) if cx.stop.load(Ordering::SeqCst) => return Ok(()),
-            Err(e) => return Err(e.into()),
-        };
-        if cx.stop.load(Ordering::SeqCst) {
+    // The reader thread owns the session; dropping it there removes the adb forward.
+    let (tx, rx) = mpsc::sync_channel::<Result<Message, StreamError>>(16);
+    let reader = std::thread::Builder::new()
+        .name("phonecam-reader".into())
+        .spawn(move || {
+            let mut session = session;
+            loop {
+                let msg = session.recv();
+                let end = msg.is_err();
+                if tx.send(msg).is_err() || end {
+                    break;
+                }
+            }
+        })
+        .map_err(StreamError::Io)?;
+
+    events(SessionEvent::Ready);
+    let mut s = Streamer::new(cx, &cameras);
+    let result = s.run(&rx, events);
+    if s.streaming {
+        let _ = ctl.send(&Control::StopVideo);
+    }
+    ctl.close();
+    drop(rx); // unblocks the reader if it waits on a full channel
+    let _ = reader.join();
+    *cx.sender.lock().unwrap() = None;
+    result
+}
+
+/// Where the picture comes from, as the phone last described it.
+struct SourceInfo {
+    sensor_orientation: u32,
+    facing: String,
+}
+
+struct Streamer<'a, 'c> {
+    cx: &'a SessionContext<'c>,
+    cameras: &'a [CameraInfo],
+    applied: StreamSettings,
+    applied_version: u64,
+    streaming: bool,
+    started_at: Instant,
+    last_message: Instant,
+    idle_since: Option<Instant>,
+    announced_active: bool,
+    decoder: Option<Box<dyn Decoder>>,
+    source: Option<SourceInfo>,
+    /// How the phone is held (0/90/180/270), from `Orientation` messages.
+    device_orientation: u32,
+}
+
+impl<'a, 'c> Streamer<'a, 'c> {
+    fn new(cx: &'a SessionContext<'c>, cameras: &'a [CameraInfo]) -> Self {
+        let now = Instant::now();
+        Self {
+            cx,
+            cameras,
+            applied: cx.live.get(),
+            applied_version: cx.live.version.load(Ordering::SeqCst),
+            streaming: false,
+            started_at: now,
+            last_message: now,
+            idle_since: None,
+            announced_active: false,
+            decoder: None,
+            source: None,
+            device_orientation: 0,
+        }
+    }
+
+    fn run(
+        &mut self,
+        rx: &mpsc::Receiver<Result<Message, StreamError>>,
+        events: &mut dyn FnMut(SessionEvent),
+    ) -> Result<(), PipelineError> {
+        loop {
+            if self.cx.stop.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            self.follow_consumer(events)?;
+            self.apply_settings()?;
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(Ok(msg)) => {
+                    self.last_message = Instant::now();
+                    self.handle(msg, events)?;
+                }
+                Ok(Err(_)) | Err(RecvTimeoutError::Disconnected)
+                    if self.cx.stop.load(Ordering::SeqCst) =>
+                {
+                    return Ok(())
+                }
+                Ok(Err(e)) => return Err(e.into()),
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(StreamError::Protocol("connection closed".into()).into())
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    let quiet = self.last_message.elapsed().min(self.started_at.elapsed());
+                    if self.streaming && quiet > SILENCE_LIMIT {
+                        return Err(PipelineError::Silent);
+                    }
+                }
+            }
+        }
+    }
+
+    fn consumer(&self) -> Option<ConsumerState> {
+        let mut cam = self.cx.camera.lock().unwrap();
+        cam.as_mut()?
+            .consumer()
+            .filter(|c| c.active && c.width > 0 && c.height > 0)
+    }
+
+    /// Turns the phone camera on when an app uses the webcam, off after [`IDLE_GRACE`].
+    fn follow_consumer(
+        &mut self,
+        events: &mut dyn FnMut(SessionEvent),
+    ) -> Result<(), PipelineError> {
+        let wanted = self.consumer().is_some();
+        if wanted {
+            self.idle_since = None;
+            if !self.streaming {
+                self.start_video()?;
+            }
+        } else if self.streaming {
+            let since = *self.idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= IDLE_GRACE {
+                tracing::info!("no app uses the webcam: turning the phone camera off");
+                self.send(&Control::StopVideo)?;
+                self.streaming = false;
+                self.decoder = None;
+                if self.announced_active {
+                    self.announced_active = false;
+                    events(SessionEvent::CameraActive(false));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn start_video(&mut self) -> Result<(), PipelineError> {
+        let s = &self.applied;
+        let camera_id = self.camera_id(&s.camera)?;
+        tracing::info!(camera = %s.camera, width = s.width, height = s.height, "turning the phone camera on");
+        self.send(&Control::StartVideo {
+            camera_id,
+            width: s.width,
+            height: s.height,
+            fps: s.fps,
+            bitrate: s.bitrate,
+        })?;
+        self.streaming = true;
+        self.started_at = Instant::now();
+        Ok(())
+    }
+
+    /// Applies settings the user changed while connected, without reconnecting.
+    fn apply_settings(&mut self) -> Result<(), PipelineError> {
+        let version = self.cx.live.version.load(Ordering::SeqCst);
+        if version == self.applied_version {
             return Ok(());
         }
+        let new = self.cx.live.get();
+        let old = std::mem::replace(&mut self.applied, new.clone());
+        self.applied_version = version;
+        if !self.streaming {
+            return Ok(()); // used at the next StartVideo
+        }
+        let encoder = |s: &StreamSettings| (s.width, s.height, s.fps, s.bitrate);
+        if encoder(&old) != encoder(&new) {
+            // The phone restarts its encoder in place and sends a new StreamInfo.
+            self.start_video()?;
+        } else if old.camera != new.camera {
+            let camera_id = self.camera_id(&new.camera)?;
+            self.send(&Control::SwitchCamera { camera_id })?;
+            self.started_at = Instant::now();
+        }
+        // Rotation is applied here on the desktop, frame by frame.
+        Ok(())
+    }
+
+    fn camera_id(&self, facing_or_id: &str) -> Result<String, PipelineError> {
+        self.cameras
+            .iter()
+            .find(|c| c.id == facing_or_id)
+            .or_else(|| self.cameras.iter().find(|c| c.facing == facing_or_id))
+            .map(|c| c.id.clone())
+            .ok_or_else(|| PipelineError::NoSuchCamera(facing_or_id.to_owned()))
+    }
+
+    fn send(&self, msg: &Control) -> Result<(), PipelineError> {
+        match self.cx.sender.lock().unwrap().as_mut() {
+            Some(s) => Ok(s.send(msg)?),
+            None => Ok(()),
+        }
+    }
+
+    fn handle(
+        &mut self,
+        msg: Message,
+        events: &mut dyn FnMut(SessionEvent),
+    ) -> Result<(), PipelineError> {
         match msg {
-            Message::Control(Control::StreamInfo { width, height, .. }) => {
-                decoder = Some(new_decoder(width, height)?);
+            Message::Control(Control::StreamInfo {
+                width,
+                height,
+                rotation,
+                facing,
+            }) => {
+                tracing::info!(width, height, rotation, %facing, "phone stream");
+                self.decoder = Some(new_decoder(width, height)?);
+                self.source = Some(SourceInfo {
+                    sensor_orientation: rotation,
+                    facing,
+                });
+            }
+            Message::Control(Control::Orientation { degrees }) => {
+                self.device_orientation = degrees % 360;
+            }
+            Message::Control(Control::Error { code, .. }) if code == ERROR_STOPPED_BY_USER => {
+                return Err(PipelineError::StoppedOnPhone)
             }
             Message::Control(Control::Error { code, message }) => {
                 return Err(PipelineError::Phone { code, message })
             }
             Message::Control(_) | Message::Unknown(_) => {}
             Message::Video(packet) => {
-                let Some(dec) = decoder.as_mut() else {
-                    continue;
+                // Decode every packet (each frame depends on the previous ones), show the newest.
+                let Some(dec) = self.decoder.as_mut() else {
+                    return Ok(());
                 };
                 let frames = dec.decode(&packet)?;
-                let Some(frame) = frames.last() else { continue };
-                if !live {
-                    live = true;
-                    on_first_frame();
-                }
-                let mut guard = cx.camera.lock().unwrap();
-                let Some(vcam) = guard.as_mut() else { continue };
-                let Some(c) = vcam
-                    .consumer()
-                    .filter(|c| c.active && c.width > 0 && c.height > 0)
-                else {
-                    continue; // nobody is watching: decode (to keep the reference chain) but don't copy
+                let Some(frame) = frames.last() else {
+                    return Ok(());
                 };
-                let data = scale_nv12(&frame.data, frame.width, frame.height, c.width, c.height);
-                vcam.push_frame(&Nv12Frame {
-                    width: c.width,
-                    height: c.height,
-                    data: &data,
-                })
-                .map_err(PipelineError::Camera)?;
+                if !self.announced_active {
+                    self.announced_active = true;
+                    events(SessionEvent::CameraActive(true));
+                }
+                self.publish(&frame.data, frame.width, frame.height)?;
             }
         }
+        Ok(())
+    }
+
+    fn rotation(&self) -> u32 {
+        match self.applied.rotation {
+            Rotation::R0 => 0,
+            Rotation::R90 => 90,
+            Rotation::R180 => 180,
+            Rotation::R270 => 270,
+            Rotation::Auto => self.source.as_ref().map_or(0, |s| {
+                auto_rotation(s.sensor_orientation, &s.facing, self.device_orientation)
+            }),
+        }
+    }
+
+    fn publish(&mut self, data: &[u8], w: u32, h: u32) -> Result<(), PipelineError> {
+        let Some(c) = self.consumer() else {
+            return Ok(());
+        };
+        let (rotated, rw, rh) = nv12::rotate(data, w, h, self.rotation());
+        let fitted = nv12::fit(&rotated, rw, rh, c.width, c.height);
+        let mut cam = self.cx.camera.lock().unwrap();
+        if let Some(vcam) = cam.as_mut() {
+            vcam.push_frame(&Nv12Frame {
+                width: c.width,
+                height: c.height,
+                data: &fitted,
+            })
+            .map_err(PipelineError::Camera)?;
+        }
+        Ok(())
+    }
+}
+
+/// Clockwise rotation that makes the picture upright, from the camera's sensor orientation and
+/// how the phone is held (Android's `OrientationEventListener` degrees). This is Android's own
+/// formula for photo orientation; front cameras turn the other way.
+pub fn auto_rotation(sensor_orientation: u32, facing: &str, device_orientation: u32) -> u32 {
+    let (s, d) = (sensor_orientation % 360, device_orientation % 360);
+    if facing == "front" {
+        (s + 360 - d) % 360
+    } else {
+        (s + d) % 360
     }
 }
 
@@ -149,7 +443,9 @@ pub(crate) fn user_message(e: &PipelineError) -> String {
         PipelineError::Stream(StreamError::NoApk) => {
             "The companion app isn't installed and this build has no copy of it.".into()
         }
-        PipelineError::Stream(StreamError::Io(_)) => "the connection to the phone closed".into(),
+        PipelineError::Stream(StreamError::Io(_) | StreamError::Protocol(_)) => {
+            "the connection to the phone closed".into()
+        }
         PipelineError::Stream(StreamError::Adb(a)) | PipelineError::Adb(a) => adb_message(a),
         other => {
             let mut s = other.to_string();
@@ -193,5 +489,35 @@ mod tests {
         assert!(user_message(&unauthorized).contains("Allow USB debugging"));
         let camera = PipelineError::NoSuchCamera("front".into());
         assert_eq!(user_message(&camera), "The phone has no \"front\" camera");
+    }
+
+    #[test]
+    fn auto_rotation_follows_android_formula() {
+        // Typical back camera (sensor 90): upright in portrait needs a quarter turn.
+        assert_eq!(auto_rotation(90, "back", 0), 90);
+        assert_eq!(auto_rotation(90, "back", 90), 180);
+        assert_eq!(auto_rotation(90, "back", 270), 0);
+        // Typical front camera (sensor 270) turns the other way.
+        assert_eq!(auto_rotation(270, "front", 0), 270);
+        assert_eq!(auto_rotation(270, "front", 270), 0);
+        assert_eq!(auto_rotation(270, "front", 90), 180);
+    }
+
+    #[test]
+    fn rotation_setting_json_matches_ui() {
+        let s: StreamSettings = serde_json::from_str(
+            r#"{"camera":"front","width":1920,"height":1080,"fps":30,"bitrate":1,"rotation":"90"}"#,
+        )
+        .unwrap();
+        assert_eq!(s.rotation, Rotation::R90);
+        let old: StreamSettings = serde_json::from_str(
+            r#"{"camera":"back","width":1280,"height":720,"fps":30,"bitrate":1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old.rotation,
+            Rotation::Auto,
+            "missing field defaults to auto"
+        );
     }
 }
