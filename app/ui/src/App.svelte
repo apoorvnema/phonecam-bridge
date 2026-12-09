@@ -13,6 +13,7 @@
   // "Add a phone over Wi-Fi" panel
   let showAdd = $state(false);
   let address = $state("");
+  let scanned = $state<string[] | null>(null);
   let services = $state<WirelessService[]>([]);
   let pairCode = $state<Record<string, string>>({});
   let manualPairAddr = $state("");
@@ -238,11 +239,33 @@
           disabled={busy !== null}
           title="Looks for phones in fixed IP mode on this PC's network (port 5555)"
           onclick={() =>
-            run("scan", () => api.scanNetwork(), (found) =>
-              found.length ? `Found ${found.join(", ")}.` : "No phones in fixed IP mode found on this network.")}
+            run("scan", () => api.scanNetwork(), (found) => {
+              scanned = found;
+              return found.length
+                ? `Found ${found.length} phone(s). Nothing was sent to them; pick one to connect.`
+                : "No new phones in fixed IP mode found on this network.";
+            })}
         >
           {busy === "scan" ? "Scanning…" : "Scan this network"}
         </button>
+        {#if scanned?.length}
+          <p class="muted small">
+            Found these. Connecting asks the phone to allow this PC (only the first time).
+          </p>
+          {#each scanned as addr (addr)}
+            <div class="row service">
+              <span class="grow">{addr}</span>
+              <button
+                disabled={busy !== null}
+                onclick={() =>
+                  run(`addr:${addr}`, () => api.addAddress(addr), (a) => {
+                    scanned = scanned?.filter((x) => x !== addr) ?? null;
+                    return `Connected to ${a}. If the phone asks, tap Allow.`;
+                  })}>Connect</button
+              >
+            </div>
+          {/each}
+        {/if}
 
         <h3>Pair with Wireless debugging <span class="muted small">(Android 11+)</span></h3>
         <p class="muted small">

@@ -9,6 +9,10 @@ license.workspace = true
 name = "phonecam-bridge"
 path = "src/main.rs"
 
+[features]
+# Single-file portable exe: embeds adb, the companion APK and the camera DLL (Windows release only).
+portable = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "phonecam-adb"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "phonecam-bridge-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "phonecam-adb",
  "phonecam-core",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "phonecam-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2624,7 +2624,7 @@ dependencies = [
 
 [[package]]
 name = "phonecam-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "phonecam-adb",
  "phonecam-stream",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "phonecam-stream"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "phonecam-adb",
  "serde",
@@ -2649,7 +2649,7 @@ dependencies = [
 
 [[package]]
 name = "phonecam-vcam"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",

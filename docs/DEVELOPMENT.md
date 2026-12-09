@@ -69,7 +69,7 @@ npm run bundle                              # installer: target/release/bundle/n
 ## Releases
 1. Bump the version in `Cargo.toml` (workspace), `app/package.json` (+ lockfile) and `versionName` in `android/app/build.gradle.kts`.
 2. Write `docs/release-notes/v<version>.md`.
-3. Commit, then `git tag v<version>` and push the tag. `.github/workflows/release.yml` builds the installer, the portable zip (`scripts/package-portable.ps1`) and the companion APK, and publishes them as a GitHub release.
+3. Commit, then `git tag v<version>` and push the tag. `.github/workflows/release.yml` builds the installer, the single-file portable exe (`npm run tauri build -- --no-bundle --features portable`) and the companion APK, and publishes them as a GitHub release.
 
 ## Tests and checks
 ```sh

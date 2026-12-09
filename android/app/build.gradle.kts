@@ -13,7 +13,7 @@ android {
         targetSdk = 35
         // Keep in sync with COMPANION_VERSION_CODE in crates/stream/src/session.rs.
         versionCode = 3
-        versionName = "0.2.0"
+        versionName = "0.2.1"
     }
 
     buildTypes {

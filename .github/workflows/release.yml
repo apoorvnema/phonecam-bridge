@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag like v0.2.0 to build and publish a GitHub release with:
 #   - the Windows installer (setup.exe; registers the camera)
-#   - the portable Windows zip (run "Register camera.cmd" once)
+#   - the portable Windows exe (one file; registers the camera with a UAC prompt on first run)
 #   - the companion APK (installed on the phone automatically; also offered for manual install)
 on:
   push:
@@ -55,11 +55,20 @@ jobs:
           npm ci
           npm run bundle
 
+      - name: Keep the installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist-release | Out-Null
+          Copy-Item "target/release/bundle/nsis/*-setup.exe" "dist-release/PhoneCam-Bridge_${env:VERSION}_x64-setup.exe"
+
+      - name: Build portable exe
+        working-directory: app
+        run: npm run tauri build -- --no-bundle --features portable
+
       - name: Package
         shell: pwsh
         run: |
-          scripts/package-portable.ps1 -Version $env:VERSION
-          Copy-Item "target/release/bundle/nsis/*-setup.exe" "dist-release/PhoneCam-Bridge_${env:VERSION}_x64-setup.exe"
+          Copy-Item target/release/phonecam-bridge.exe "dist-release/PhoneCam-Bridge_${env:VERSION}_x64-portable.exe"
           Copy-Item android/app/build/outputs/apk/debug/app-debug.apk "dist-release/PhoneCam-Bridge-companion_${env:VERSION}.apk"
           # Hash first, then write: the sums file must not be listed while it is being written.
           $sums = Get-ChildItem dist-release -File | ForEach-Object {

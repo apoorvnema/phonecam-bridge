@@ -436,17 +436,17 @@ impl Controller {
         self.shared.update_stored(|s| s.remember(addr, model));
     }
 
-    /// Opt-in scan of this PC's /24 network for phones in Wi-Fi mode; connects and remembers them.
+    /// Opt-in scan of this PC's /24 network for phones in fixed IP mode (port 5555) that aren't
+    /// listed yet. Finds them only; it doesn't connect.
     pub fn scan_network(&self) -> Vec<String> {
-        let mut added = Vec::new();
-        for addr in wireless::scan_subnet(WIFI_PORT, Duration::from_millis(300)) {
-            let addr = addr.to_string();
-            if self.shared.adb.connect(&addr).is_ok() {
-                self.shared.update_stored(|s| s.remember(&addr, None));
-                added.push(addr);
-            }
-        }
-        added
+        // Only a TCP check: no adb handshake, so no phone shows an "Allow debugging?" prompt.
+        // The user picks which address to connect to (`add_address`).
+        let listed: Vec<String> = self.devices().into_iter().map(|d| d.serial).collect();
+        wireless::scan_subnet(WIFI_PORT, Duration::from_millis(300))
+            .into_iter()
+            .map(|a| a.to_string())
+            .filter(|a| !listed.contains(a))
+            .collect()
     }
 
     /// Android 11+ phones with Wireless debugging on, found over mDNS.

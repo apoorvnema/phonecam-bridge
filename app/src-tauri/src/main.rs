@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(windows, feature = "portable"))]
+mod portable;
+
 use phonecam_adb::Adb;
 use phonecam_core::{
     ConnectionState, Controller, CoreConfig, DeviceInfo, Status, StreamSettings, WirelessService,
@@ -117,6 +120,11 @@ fn main() {
         )
         .with_target(false)
         .init();
+
+    #[cfg(all(windows, feature = "portable"))]
+    if let Some(code) = portable::handle_args() {
+        std::process::exit(code);
+    }
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -239,6 +247,13 @@ fn main() {
 }
 
 fn build_controller(app: &AppHandle) -> Controller {
+    // The portable exe carries its resources inside and unpacks them; otherwise they sit next to
+    // the exe (installer layout).
+    #[cfg(all(windows, feature = "portable"))]
+    let resources = portable::unpack()
+        .inspect_err(|e| tracing::error!(error = %e, "could not unpack the portable files"))
+        .ok();
+    #[cfg(not(all(windows, feature = "portable")))]
     let resources = app.path().resource_dir().ok();
     let bundled = |rel: &str| {
         resources
@@ -263,6 +278,8 @@ fn build_controller(app: &AppHandle) -> Controller {
         tracing::warn!("no companion APK found; phones that lack the app can't be connected");
     }
 
+    #[cfg(all(windows, feature = "portable"))]
+    portable::ensure_camera_registered();
     let camera = phonecam_vcam::start_virtual_camera().map_err(|e| e.to_string());
     if let Err(e) = &camera {
         tracing::error!(error = %e, "virtual camera unavailable");

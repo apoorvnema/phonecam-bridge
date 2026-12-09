@@ -96,7 +96,7 @@ cargo run -p phonecam-cli -- vcam-probe          # automated check (run while `v
 ## Install / uninstall
 - **Installer** (NSIS, per machine, admin once; `app/src-tauri/windows/installer-hooks.nsh`): stops Frame Server (it keeps the DLL loaded, which blocks upgrades), installs the DLL as `$INSTDIR\vcam\phonecam_bridge_vcam.dll` in Program Files, and runs `regsvr32` (HKLM COM registration, so Frame Server can find the CLSID).
 - **Uninstaller:** stops Frame Server, `regsvr32 /u`, deletes files.
-- **Portable zip:** `Register camera.cmd` copies the DLL to `%ProgramFiles%\PhoneCam Bridge\camera\` and registers it (admin, Windows PowerShell 5.1); `Remove camera.cmd` undoes it. A DLL left in a user folder may not be readable by Frame Server (LocalService).
+- **Portable exe** (one file, `--features portable`, `app/src-tauri/src/portable.rs`): adb, the companion APK and the DLL are embedded and unpacked to `%LOCALAPPDATA%\PhoneCamBridge\portable\<version>\`. If the camera CLSID isn't registered (or its DLL is missing), the app relaunches itself elevated (one UAC prompt) to copy the DLL to `%ProgramFiles%\PhoneCam Bridge\camera\` and `regsvr32` it. `phonecam-bridge.exe --unregister-camera` removes it. A DLL in a user folder may not be readable by Frame Server (LocalService).
 - The app itself always runs unelevated.
 
 ## Decode and record with built-in Windows components
