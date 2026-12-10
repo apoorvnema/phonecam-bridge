@@ -42,5 +42,5 @@ PC: no third-party kernel driver. Platform order: **Windows 11 → Linux → mac
 10. The repo is public: no personal data (emails, device serials, phone models, local paths) in code, docs or commits.
 
 ## Status
-Released `v0.4.0` (GitHub release: installer, single-file portable exe, companion APK; tag push runs `.github/workflows/release.yml`). Done: M1, M2 (devices, fixed-IP Wi-Fi, code pairing), on-demand camera, live settings, protocol v2, camera DLL in the installer, pause, start with Windows, app updates.
+Released `v0.4.0` (GitHub release: installer, single-file portable exe, companion APK; tag push runs `.github/workflows/release.yml`). Done: M1, M2 (devices, fixed-IP Wi-Fi, code pairing), on-demand camera, live settings, protocol v2, camera DLL in the installer, pause, start with Windows, app updates, camera/screen photos and recording (ADR 0012).
 Next: M3 leftovers (Android 12/14 checks), installer check on a clean PC. Progress is tracked in `docs/ROADMAP.md`. How to run: `docs/DEVELOPMENT.md`.

@@ -101,7 +101,10 @@ cargo run -p phonecam-cli -- vcam-probe          # automated check (run while `v
 
 ## Decode and record with built-in Windows components
 - **Decode:** Media Foundation H.264 decoder MFT, output NV12 (`crates/stream/src/decode/win.rs`). It runs in software today, with low-latency mode on; D3D11 hardware decoding is a later optimization. No FFmpeg. The decoder's padded coded size (e.g. 1088 rows) is cropped to the size the phone announced.
-- **Record:** `IMFSinkWriter` to `.mp4` with the H.264 stream passed through (no re-encode). Used only in Recording mode.
+- **Record:** `IMFSinkWriter` to `.mp4`, NV12 in, H.264 out, with `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS` so the GPU encoder is used when present (`crates/stream/src/record/win.rs`). Used only while the user records ([ADR 0012](../decisions/0012-captures-camera-and-screen.md)).
+- **Stopping a screen recording:** scrcpy finishes its `.mp4` only when it quits normally. Killed, it leaves the video data without the index (`moov`), and the file won't play. The app posts `WM_CLOSE` to scrcpy's window (what its close button does). Ctrl+C is only the fallback: the app runs itself as `--send-ctrl-c <pid>` to attach to scrcpy's hidden console. This isn't reliable, because Ctrl+C handling is inherited and can be switched off by whatever launched the app (seen when started from a background shell). scrcpy is killed if it is still running after 10 s.
+- **Reopening the screen view in place:** the client area's screen position and size (`GetClientRect` + `ClientToScreen`, physical pixels, because the app is DPI-aware) are passed back as `--window-x/-y/-width/-height`. Before scrcpy restarts, the toolbar's owner is cleared (`GWLP_HWNDPARENT` = 0), because Windows destroys owned windows with their owner.
+- **Choosing capture folders:** Windows' own folder picker (`IFileOpenDialog` with `FOS_PICKFOLDERS`), on its own STA thread. No dialog plugin.
 - **USB:** adb uses Windows' built-in WinUSB driver, which most modern phones bind to automatically. The Android 10 test phone works over USB.
 
 ## Windows-specific gotchas

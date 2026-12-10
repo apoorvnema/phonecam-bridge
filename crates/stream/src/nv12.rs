@@ -100,9 +100,40 @@ pub fn fit(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
     out
 }
 
+/// Converts to packed 8-bit RGB (`w*h*3` bytes). The phone's encoder and Windows' decoder use
+/// limited-range BT.601, so that's what this assumes.
+pub fn to_rgb(src: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let (w, h) = (w as usize, h as usize);
+    let (luma, chroma) = src.split_at(w * h);
+    let mut out = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let c = (y / 2) * w + (x / 2) * 2;
+            let yy = (i32::from(luma[y * w + x]) - 16) * 298;
+            let (u, v) = (i32::from(chroma[c]) - 128, i32::from(chroma[c + 1]) - 128);
+            let px = |n: i32| ((n + 128) >> 8).clamp(0, 255) as u8;
+            out.extend_from_slice(&[
+                px(yy + 409 * v),
+                px(yy - 100 * u - 208 * v),
+                px(yy + 516 * u),
+            ]);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn to_rgb_maps_limited_range_black_white_and_red() {
+        // 2x2 frames, one UV pair each.
+        assert_eq!(to_rgb(&[16, 16, 16, 16, 128, 128], 2, 2), vec![0; 12]);
+        assert_eq!(to_rgb(&[235, 235, 235, 235, 128, 128], 2, 2), vec![255; 12]);
+        let red = to_rgb(&[81, 81, 81, 81, 90, 240], 2, 2);
+        assert!(red[0] > 250 && red[1] < 5 && red[2] < 5, "{red:?}");
+    }
 
     /// 4x2 frame with distinct luma values 0..8 and two UV pairs.
     fn sample() -> Vec<u8> {

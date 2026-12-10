@@ -109,3 +109,55 @@ export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
 export const installUpdate = () => invoke<void>("install_update");
 export const onUpdate = (f: (u: UpdateInfo | null) => void): Promise<UnlistenFn> =>
   listen<UpdateInfo | null>("update", (e) => f(e.payload));
+
+// Captures: photos go to Pictures, recordings to Videos (only when the user asks; ADR 0008).
+export interface RecordingStatus {
+  recording: boolean;
+  /** The file being written, or the one just finished. */
+  file: string | null;
+  /** Why it stopped, when the user didn't stop it. */
+  message: string | null;
+}
+export interface Captured {
+  file: string;
+  what: "photo" | "video" | "screenshot" | "screen recording";
+}
+export const takePhoto = () => invoke<string>("take_photo");
+export const getRecording = () => invoke<RecordingStatus>("get_recording");
+export const setRecording = (on: boolean) => invoke<void>("set_recording", { on });
+export const showLastCapture = () => invoke<void>("show_last_capture");
+export const onRecording = (f: (r: RecordingStatus) => void): Promise<UnlistenFn> =>
+  listen<RecordingStatus>("recording", (e) => f(e.payload));
+export const onCaptured = (f: (c: Captured) => void): Promise<UnlistenFn> =>
+  listen<Captured>("captured", (e) => f(e.payload));
+/** Messages for the notice bar from actions started in the tray. */
+export const onNotice = (f: (text: string) => void): Promise<UnlistenFn> =>
+  listen<string>("notice", (e) => f(e.payload));
+
+// Screen captures, from the phone-buttons bar next to the screen view.
+export const screenScreenshot = (serial: string) => invoke<string>("screen_screenshot", { serial });
+export const screenRecording = (serial: string) => invoke<boolean>("screen_recording", { serial });
+export const setScreenRecording = (serial: string, on: boolean) =>
+  invoke<void>("set_screen_recording", { serial, on });
+export const onScreenRecording = (f: (serial: string, recording: boolean) => void): Promise<UnlistenFn> =>
+  listen<{ serial: string; recording: boolean }>("screen-recording", (e) =>
+    f(e.payload.serial, e.payload.recording),
+  );
+
+// Where captures are saved: photos and screenshots ("photos"), recordings ("videos").
+export type CaptureFolder = "photos" | "videos";
+export interface FolderInfo {
+  photos: string;
+  videos: string;
+  /** False: the OS default (Pictures / Videos). */
+  photos_custom: boolean;
+  videos_custom: boolean;
+}
+export const getCaptureFolders = () => invoke<FolderInfo>("get_capture_folders");
+export const chooseCaptureFolder = (which: CaptureFolder) =>
+  invoke<FolderInfo>("choose_capture_folder", { which });
+export const resetCaptureFolder = (which: CaptureFolder) =>
+  invoke<FolderInfo>("reset_capture_folder", { which });
+export const openCaptureFolder = (which: CaptureFolder) => invoke<void>("open_capture_folder", { which });
+/** The last capture, selected in its folder (or the screenshots folder if none yet). */
+export const openCaptures = () => invoke<void>("open_captures");

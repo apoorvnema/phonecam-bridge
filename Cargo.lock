@@ -2815,6 +2815,7 @@ dependencies = [
 name = "phonecam-bridge-app"
 version = "0.4.0"
 dependencies = [
+ "chrono",
  "phonecam-adb",
  "phonecam-core",
  "phonecam-vcam",
@@ -2863,6 +2864,7 @@ name = "phonecam-stream"
 version = "0.4.0"
 dependencies = [
  "phonecam-adb",
+ "png",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -87,7 +87,7 @@ Tests must not need a phone. Use the fakes in `crates/*/tests/` and the recorded
 - **Crate boundaries are the architecture.** `core` depends on traits, not on OS code. If you need OS code in `core`, add a trait instead.
 - **Errors:** `thiserror` in libraries, `anyhow` only in the app binary. User-facing messages are written in `core`, not in the UI.
 - **Logging:** `tracing`. Use `info` for state changes, `debug` for protocol detail, and never log frame data. Rotate logs, capped at 5 MB.
-- **Disk:** only the `Recorder` may write video. Streaming code and spikes must never write video files.
+- **Disk:** only the capture code (`Recorder`, camera photos, screen screenshots/recordings) may write video or pictures, and only on a user's click. Streaming code and spikes must never write video files.
 - **Threads:** the session runs on one dedicated worker thread (blocking I/O, decode, copy). Add async only when a feature needs it.
 - **Versions:** the pinned adb and scrcpy versions and SHA-256 values live in `scripts/fetch-third-party.{ps1,sh}` (scrcpy: also update the file list in `app/src-tauri/src/portable.rs`). Bump them together, and cross-check against the SHA-1 in Google's `repository2-3.xml`.
 - **Desktop ↔ phone protocol:** defined in `docs/platforms/android.md`. Change both sides in the same PR and bump `PROTOCOL_VERSION`.

@@ -3,14 +3,17 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod captures;
 #[cfg(all(windows, feature = "portable"))]
 mod portable;
 mod screen;
 mod update;
 
+use captures::Kind;
 use phonecam_adb::Adb;
 use phonecam_core::{
-    ConnectionState, Controller, CoreConfig, DeviceInfo, Status, StreamSettings, WirelessService,
+    ConnectionState, Controller, CoreConfig, DeviceInfo, RecordingStatus, Status, StreamSettings,
+    WirelessService,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -81,6 +84,115 @@ fn apply_paused(app: &AppHandle, paused: bool) {
         tray.render_pause(paused);
     }
     let _ = app.emit("paused", paused);
+}
+
+// ---- Camera photo and recording (Pictures / Videos folder) ----
+
+/// Saves the camera picture as a PNG; returns its path. Turns the phone camera on if needed.
+#[tauri::command]
+async fn take_photo(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || camera_photo(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn camera_photo(app: &AppHandle) -> Result<String, String> {
+    let file = captures::new_file(app, Kind::CameraPhoto)?;
+    app.state::<AppState>().core.take_photo(&file)?;
+    captures::saved(app, &file, Kind::CameraPhoto);
+    Ok(file.display().to_string())
+}
+
+#[tauri::command]
+fn get_recording(state: State<'_, AppState>) -> RecordingStatus {
+    state.core.recording()
+}
+
+/// Starts or stops recording the camera. The `recording` event reports the result.
+#[tauri::command]
+async fn set_recording(app: AppHandle, on: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || camera_recording(&app, on))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn camera_recording(app: &AppHandle, on: bool) -> Result<(), String> {
+    let core = &app.state::<AppState>().core;
+    if on {
+        core.start_recording(captures::new_file(app, Kind::CameraVideo)?)
+    } else {
+        core.stop_recording();
+        Ok(())
+    }
+}
+
+/// Opens the folder of the last photo, screenshot or recording with the file selected.
+#[tauri::command]
+fn show_last_capture(app: AppHandle) -> Result<(), String> {
+    let last = app
+        .state::<captures::LastCapture>()
+        .0
+        .lock()
+        .unwrap()
+        .clone();
+    captures::reveal(&last.ok_or("Nothing captured yet.")?)
+}
+
+/// The sidebar's folder button: the last capture, selected; or the screenshots folder.
+#[tauri::command]
+fn open_captures(app: AppHandle) -> Result<(), String> {
+    let last = app
+        .state::<captures::LastCapture>()
+        .0
+        .lock()
+        .unwrap()
+        .clone();
+    match last.filter(|f| f.is_file()) {
+        Some(file) => captures::reveal(&file),
+        None => captures::open_folder(&captures::folder(&app, captures::Folder::Photos)?),
+    }
+}
+
+#[tauri::command]
+fn get_capture_folders(app: AppHandle) -> captures::FolderInfo {
+    captures::folder_info(&app)
+}
+
+/// Lets the user pick the folder for photos and screenshots, or for recordings.
+#[tauri::command]
+async fn choose_capture_folder(
+    app: AppHandle,
+    which: captures::Folder,
+) -> Result<captures::FolderInfo, String> {
+    let owner = app
+        .get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize);
+    let current = captures::folder(&app, which).ok();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        captures::pick_folder(owner, current.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(dir) = picked {
+        app.state::<captures::Folders>().set(which, Some(dir))?;
+    }
+    Ok(captures::folder_info(&app))
+}
+
+/// Back to the OS folder (Pictures / Videos).
+#[tauri::command]
+fn reset_capture_folder(
+    app: AppHandle,
+    which: captures::Folder,
+) -> Result<captures::FolderInfo, String> {
+    app.state::<captures::Folders>().set(which, None)?;
+    Ok(captures::folder_info(&app))
+}
+
+#[tauri::command]
+fn open_capture_folder(app: AppHandle, which: captures::Folder) -> Result<(), String> {
+    captures::open_folder(&captures::folder(&app, which)?)
 }
 
 #[tauri::command]
@@ -181,9 +293,56 @@ async fn show_screen(
         .map_err(|e| e.to_string())?
 }
 
+/// Closes the screen view; waits for a screen recording to finish its file first.
 #[tauri::command]
-fn hide_screen(state: State<'_, AppState>, serial: String) {
-    state.screens.hide(&serial);
+async fn hide_screen(state: State<'_, AppState>, serial: String) -> Result<(), String> {
+    let screens = state.screens.clone();
+    tauri::async_runtime::spawn_blocking(move || screens.hide(&serial))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn screen_screenshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    serial: String,
+) -> Result<String, String> {
+    let screens = state.screens.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = captures::new_file(&app, Kind::ScreenPhoto)?;
+        screens.screenshot(&serial, &file)?;
+        captures::saved(&app, &file, Kind::ScreenPhoto);
+        Ok(file.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn screen_recording(state: State<'_, AppState>, serial: String) -> bool {
+    state.screens.is_recording(&serial)
+}
+
+/// Starts or stops recording the phone's screen (the `screen-recording` event follows).
+#[tauri::command]
+async fn set_screen_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    serial: String,
+    on: bool,
+) -> Result<(), String> {
+    let screens = state.screens.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if on {
+            let file = captures::new_file(&app, Kind::ScreenVideo)?;
+            screens.start_recording(&serial, &file)
+        } else {
+            screens.stop_recording(&serial)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -221,6 +380,12 @@ fn main() {
         .with_target(false)
         .init();
 
+    // Helper run by the app itself to stop a screen recording cleanly (screen::send_ctrl_c).
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some(screen::CTRL_C_ARG) {
+        std::process::exit(screen::ctrl_c_helper(std::env::args().nth(2).as_deref()));
+    }
+
     #[cfg(all(windows, feature = "portable"))]
     if let Some(code) = portable::handle_args() {
         std::process::exit(code);
@@ -236,6 +401,7 @@ fn main() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(update::Updates::default())
+        .manage(captures::LastCapture::default())
         .invoke_handler(tauri::generate_handler![
             get_status,
             list_devices,
@@ -256,6 +422,18 @@ fn main() {
             show_screen,
             hide_screen,
             press_button,
+            screen_screenshot,
+            screen_recording,
+            set_screen_recording,
+            take_photo,
+            get_recording,
+            set_recording,
+            show_last_capture,
+            open_captures,
+            get_capture_folders,
+            choose_capture_folder,
+            reset_capture_folder,
+            open_capture_folder,
             get_paused,
             set_paused,
             get_autostart,
@@ -266,13 +444,14 @@ fn main() {
             app_version
         ])
         .setup(|app| {
+            app.manage(captures::Folders::load(app.handle()));
             let (core, screens) = build_controller(app.handle());
             let core = Arc::new(core);
             #[cfg(windows)]
             allow_camera_preview(app.handle());
             let menu = TrayMenu::new(app.handle())?;
             TrayIconBuilder::with_id(TRAY_ID)
-                .icon(state_icon(ConnectionState::NotConnected))
+                .icon(state_icon(ConnectionState::NotConnected, false))
                 .tooltip("PhoneCam Bridge: Not connected")
                 .menu(&menu.menu)
                 .show_menu_on_left_click(false)
@@ -292,6 +471,34 @@ fn main() {
                     "pause" => {
                         let paused = app.state::<AppState>().core.paused();
                         apply_paused(app, !paused);
+                    }
+                    "photo" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            if let Err(e) = camera_photo(&app) {
+                                tell(&app, &e);
+                            }
+                        });
+                    }
+                    "record" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            let on = !app.state::<AppState>().core.recording().recording;
+                            if let Err(e) = camera_recording(&app, on) {
+                                tell(&app, &e);
+                            }
+                        });
+                    }
+                    "last_capture" => {
+                        let last = app
+                            .state::<captures::LastCapture>()
+                            .0
+                            .lock()
+                            .unwrap()
+                            .clone();
+                        if let Some(file) = last {
+                            let _ = captures::reveal(&file);
+                        }
                     }
                     "update" => {
                         // Found: show the window, where Install is. Not yet: check now.
@@ -320,6 +527,8 @@ fn main() {
                 lens: menu.lens.clone(),
                 pause: menu.pause.clone(),
                 update: menu.update.clone(),
+                record: menu.record.clone(),
+                last_capture: menu.last_capture.clone(),
             };
             items.render_lens(&core.settings());
             app.manage(items);
@@ -331,10 +540,24 @@ fn main() {
             core.start_background();
 
             let handle = app.handle().clone();
+            core.subscribe_recording(move |rec| {
+                let _ = handle.emit("recording", rec);
+                if !rec.recording {
+                    if let Some(file) = &rec.file {
+                        captures::saved(&handle, std::path::Path::new(file), Kind::CameraVideo);
+                    }
+                    if let Some(why) = &rec.message {
+                        tell(&handle, why);
+                    }
+                }
+                refresh_tray_icon(&handle);
+            });
+
+            let handle = app.handle().clone();
             core.subscribe(move |status| {
                 menu.render(status);
                 if let Some(tray) = handle.tray_by_id(TRAY_ID) {
-                    let _ = tray.set_icon(Some(state_icon(status.state)));
+                    let _ = tray.set_icon(Some(state_icon(status.state, recording_any(&handle))));
                     let _ = tray
                         .set_tooltip(Some(format!("PhoneCam Bridge: {}", status.state.label())));
                 }
@@ -510,6 +733,37 @@ fn allow_camera_preview(app: &AppHandle) {
     });
 }
 
+/// A message for the window's notice bar (for actions started from the tray).
+fn tell(app: &AppHandle, text: &str) {
+    tracing::warn!(%text, "notice");
+    let _ = app.emit("notice", text);
+}
+
+/// True while the camera or any phone screen is being recorded.
+fn recording_any(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .is_some_and(|s| s.core.recording().recording || s.screens.any_recording())
+}
+
+/// Redraws the tray icon (red dot while recording) and the Record item. Callable from any
+/// thread without waiting: a recording can stop while the main thread waits for it to finish.
+pub(crate) fn refresh_tray_icon(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = handle.try_state::<AppState>() else {
+            return;
+        };
+        let camera = state.core.recording().recording;
+        if let Some(items) = handle.try_state::<TrayItems>() {
+            items.render_recording(camera);
+        }
+        if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+            let look = state_icon(state.core.status().state, recording_any(&handle));
+            let _ = tray.set_icon(Some(look));
+        }
+    });
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -524,6 +778,9 @@ struct TrayMenu {
     disconnect: MenuItem<Wry>,
     lens: MenuItem<Wry>,
     pause: MenuItem<Wry>,
+    photo: MenuItem<Wry>,
+    record: MenuItem<Wry>,
+    last_capture: MenuItem<Wry>,
     update: MenuItem<Wry>,
 }
 
@@ -532,6 +789,8 @@ pub(crate) struct TrayItems {
     lens: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     update: MenuItem<Wry>,
+    record: MenuItem<Wry>,
+    last_capture: MenuItem<Wry>,
 }
 
 impl TrayItems {
@@ -546,6 +805,18 @@ impl TrayItems {
         } else {
             "Pause camera (keep last frame)"
         });
+    }
+
+    fn render_recording(&self, recording: bool) {
+        let _ = self.record.set_text(if recording {
+            "Stop camera recording"
+        } else {
+            "Record camera"
+        });
+    }
+
+    pub(crate) fn render_last_capture(&self, any: bool) {
+        let _ = self.last_capture.set_enabled(any);
     }
 
     pub(crate) fn render_update(&self, found: Option<&update::UpdateInfo>) {
@@ -568,6 +839,15 @@ impl TrayMenu {
             true,
             None::<&str>,
         )?;
+        let photo = MenuItem::with_id(app, "photo", "Take camera photo", false, None::<&str>)?;
+        let record = MenuItem::with_id(app, "record", "Record camera", false, None::<&str>)?;
+        let last_capture = MenuItem::with_id(
+            app,
+            "last_capture",
+            "Show last capture",
+            false,
+            None::<&str>,
+        )?;
         let update = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
         let menu = Menu::with_items(
             app,
@@ -579,6 +859,10 @@ impl TrayMenu {
                 &pause,
                 &disconnect,
                 &PredefinedMenuItem::separator(app)?,
+                &photo,
+                &record,
+                &last_capture,
+                &PredefinedMenuItem::separator(app)?,
                 &update,
                 &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
             ],
@@ -589,6 +873,9 @@ impl TrayMenu {
             disconnect,
             lens,
             pause,
+            photo,
+            record,
+            last_capture,
             update,
         })
     }
@@ -598,11 +885,16 @@ impl TrayMenu {
         let _ = self
             .disconnect
             .set_enabled(!phonecam_core::can_connect(status.state));
+        // A recording stops when the phone disconnects, so both need a connection.
+        let connected = status.state == ConnectionState::Connected;
+        let _ = self.photo.set_enabled(connected);
+        let _ = self.record.set_enabled(connected);
     }
 }
 
 /// A filled circle in the state's color (ARCHITECTURE §5), drawn at runtime: no image files.
-fn state_icon(state: ConnectionState) -> Image<'static> {
+/// While recording, a red dot with a white ring sits on its lower right.
+fn state_icon(state: ConnectionState, recording: bool) -> Image<'static> {
     let (r, g, b) = match state {
         ConnectionState::NotConnected => (0x8a, 0x8f, 0x98),
         ConnectionState::Pairing => (0x3b, 0x82, 0xf6),
@@ -619,8 +911,34 @@ fn state_icon(state: ConnectionState) -> Image<'static> {
             let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
             // 1px anti-aliased edge; radius leaves a small margin like system icons.
             let alpha = (13.5 - d).clamp(0.0, 1.0);
-            rgba.extend_from_slice(&[r, g, b, (alpha * 255.0) as u8]);
+            let mut px = [r, g, b, (alpha * 255.0) as u8];
+            if recording {
+                px = record_dot(px, x as f32, y as f32);
+            }
+            rgba.extend_from_slice(&px);
         }
     }
     Image::new_owned(rgba, SIZE, SIZE)
+}
+
+/// Paints the recording dot (red, white ring, lower right) over one icon pixel.
+fn record_dot(px: [u8; 4], x: f32, y: f32) -> [u8; 4] {
+    let d = ((x - 24.0).powi(2) + (y - 24.0).powi(2)).sqrt();
+    let ring = (8.5 - d).clamp(0.0, 1.0); // white disc, anti-aliased
+    let red = (6.5 - d).clamp(0.0, 1.0); // red disc inside it
+    if ring == 0.0 {
+        return px;
+    }
+    let mix = |a: u8, b: u8, t: f32| (f32::from(a) * (1.0 - t) + f32::from(b) * t).round() as u8;
+    let dot = [
+        mix(255, 0xef, red),
+        mix(255, 0x44, red),
+        mix(255, 0x44, red),
+    ];
+    [
+        mix(px[0], dot[0], ring),
+        mix(px[1], dot[1], ring),
+        mix(px[2], dot[2], ring),
+        px[3].max((ring * 255.0) as u8),
+    ]
 }

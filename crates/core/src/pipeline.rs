@@ -6,10 +6,13 @@
 //! - **No blank gaps:** while the phone sends nothing (switching lens, restarting the encoder) the
 //!   last frame is repeated, so apps see a still picture instead of the placeholder.
 //! - **Pause:** the phone camera turns off and apps keep seeing the last frame until resumed.
+//! - **Capture:** a camera photo or recording also keeps the phone camera on and gets each upright
+//!   frame (see `capture`).
 //! - A reader thread owns the socket; this loop reacts to messages, the camera and settings.
 //!
-//! Everything stays in memory.
+//! Everything stays in memory, except what the user captures.
 
+use crate::capture::Capture;
 use phonecam_adb::Adb;
 use phonecam_stream::decode::DecodeError;
 use phonecam_stream::protocol::ERROR_STOPPED_BY_USER;
@@ -138,6 +141,8 @@ pub(crate) struct SessionContext<'a> {
     pub paused: &'a AtomicBool,
     /// Filled with a sender while connected, so `disconnect` can close the socket at once.
     pub sender: &'a Mutex<Option<ControlSender>>,
+    /// Camera photo and recording.
+    pub capture: &'a Capture,
 }
 
 /// Returns `Ok(())` when stopped on request, `Err` when the session failed or broke.
@@ -248,6 +253,7 @@ impl<'a, 'c> Streamer<'a, 'c> {
                 return Ok(());
             }
             self.follow_consumer(events)?;
+            self.serve_photo();
             self.apply_settings()?;
             self.repeat_held()?;
             match rx.recv_timeout(Duration::from_millis(50)) {
@@ -281,13 +287,13 @@ impl<'a, 'c> Streamer<'a, 'c> {
             .filter(|c| c.active && c.width > 0 && c.height > 0)
     }
 
-    /// Turns the phone camera on when an app uses the webcam, off after [`IDLE_GRACE`], or at
-    /// once when paused.
+    /// Turns the phone camera on when an app uses the webcam (or a photo or recording waits for
+    /// frames), off after [`IDLE_GRACE`], or at once when paused.
     fn follow_consumer(
         &mut self,
         events: &mut dyn FnMut(SessionEvent),
     ) -> Result<(), PipelineError> {
-        let in_use = self.consumer().is_some();
+        let in_use = self.consumer().is_some() || self.cx.capture.wants_frames();
         let paused = self.cx.paused.load(Ordering::SeqCst);
         if in_use && !paused {
             self.idle_since = None;
@@ -316,6 +322,21 @@ impl<'a, 'c> Streamer<'a, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// A photo while no new frames come (paused): the held frame is the picture there is.
+    fn serve_photo(&self) {
+        if !self.cx.capture.photo_waiting() || self.streaming {
+            return; // the next decoded frame answers it
+        }
+        match &self.held {
+            Some(h) => self.cx.capture.offer(&h.upright, h.width, h.height),
+            None if self.cx.paused.load(Ordering::SeqCst) => self
+                .cx
+                .capture
+                .fail_photo(Some("The camera is paused. Resume it to take a photo.")),
+            None => {} // the camera is starting
+        }
     }
 
     /// Sends the last frame again when no new one came for [`HOLD_REPEAT`], so the camera never
@@ -467,15 +488,22 @@ impl<'a, 'c> Streamer<'a, 'c> {
     }
 
     fn publish(&mut self, data: &[u8], w: u32, h: u32) -> Result<(), PipelineError> {
-        let Some(c) = self.consumer() else {
+        let consumer = self.consumer();
+        let capturing = self.cx.capture.wants_frames();
+        if consumer.is_none() && !capturing {
             return Ok(());
-        };
+        }
         if self.cx.paused.load(Ordering::SeqCst) {
             return Ok(()); // frames still in flight after pausing: keep the held one
         }
         let (rotated, rw, rh) = nv12::rotate(data, w, h, self.rotation());
-        let fitted = nv12::fit(&rotated, rw, rh, c.width, c.height);
-        {
+        if capturing {
+            self.cx.capture.offer(&rotated, rw, rh);
+        }
+        let (mut fitted, mut fitted_size) = (Vec::new(), (0, 0));
+        if let Some(c) = consumer {
+            fitted = nv12::fit(&rotated, rw, rh, c.width, c.height);
+            fitted_size = (c.width, c.height);
             let mut cam = self.cx.camera.lock().unwrap();
             if let Some(vcam) = cam.as_mut() {
                 vcam.push_frame(&Nv12Frame {
@@ -491,7 +519,7 @@ impl<'a, 'c> Streamer<'a, 'c> {
             width: rw,
             height: rh,
             fitted,
-            fitted_size: (c.width, c.height),
+            fitted_size,
             sent_at: Instant::now(),
         });
         Ok(())
@@ -606,6 +634,7 @@ mod tests {
         stop: AtomicBool,
         paused: AtomicBool,
         sender: Mutex<Option<ControlSender>>,
+        capture: Capture,
         pushed: std::sync::Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
@@ -622,6 +651,7 @@ mod tests {
                 stop: AtomicBool::new(false),
                 paused: AtomicBool::new(false),
                 sender: Mutex::new(None),
+                capture: Capture::default(),
                 pushed,
             }
         }
@@ -634,6 +664,7 @@ mod tests {
                 stop: &self.stop,
                 paused: &self.paused,
                 sender: &self.sender,
+                capture: &self.capture,
             }
         }
         fn pushes(&self) -> usize {

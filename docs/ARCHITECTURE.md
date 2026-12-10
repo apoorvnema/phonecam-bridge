@@ -107,9 +107,9 @@ trait VirtualCamera {
    (reader thread)    channel(16)    └──── session thread (crates/core): also follows the app ────┘
                                           using the webcam and live settings
                           │
-                          └──(only while Recording)──▶ [recorder: H.264 → .mp4, no re-encode]
+                          └──(only for a photo / while Recording)──▶ [capture: upright NV12 → .png / H.264 .mp4]
 ```
-- **Memory only by default.** Nothing in the streaming path touches the disk. The recorder is the only disk writer, and it exists only while the user is recording.
+- **Memory only by default.** Nothing in the streaming path touches the disk. Photos and the recorder are the only video writers, and they run only when the user asks.
 - Today one worker thread reads, decodes and publishes. Decoding keeps up at 30 fps, and the shared memory always holds only the newest frame, so latency can't build up. Split it into threads with bounded channels of size 1–2 (**drop frames, never build latency**) if profiling asks for it.
 - `disconnect` closes the session socket from the UI thread, so the worker never blocks shutdown.
 - Formats: H.264 on the wire → NV12 internally (the native format for Media Foundation and VideoToolbox). Linux may convert to YUYV for v4l2loopback.
@@ -157,10 +157,12 @@ Rules:
 - **Pause:** a user flag in `core`, alongside the connection state (not a state itself), and not saved. While paused the phone camera is off (`StopVideo` right away, with no 5 s grace) and apps keep getting the held frame. It stays paused across reconnects until the user resumes. The Pause control is in the window and the tray.
 - Frames are rotated (Auto from the phone's sensor and orientation, or a fixed 0/90/180/270) and **letterboxed**, never stretched, into the size the app asked for.
 
-## 6b. Recording mode
-- `Recorder` trait in `crates/stream`: Windows Media Foundation Sink Writer, macOS AVAssetWriter, Linux FFmpeg. It remuxes the H.264 packets as received into `.mp4`, so there's no re-encode and almost no CPU cost.
-- Recording is a flag **alongside** the connection state, not a state itself. The tray shows a red dot while recording.
-- It is user-started only, and saves to the OS Videos folder as `PhoneCam_YYYY-MM-DD_HH-MM-SS.mp4`.
+## 6b. Photos and recording ([ADR 0012](decisions/0012-captures-camera-and-screen.md))
+- **Camera** (tray menu and window, while connected): *Take photo* saves the upright picture as PNG; *Record* encodes it to H.264 `.mp4`. `crates/core/src/capture.rs` gets each upright frame from the session (before it's fitted to the app's size) and keeps the phone camera on while a photo or recording waits for frames. A photo while paused uses the held frame.
+- `Recorder` trait in `crates/stream/src/record`: Windows Media Foundation Sink Writer (hardware encoder when there is one); macOS AVAssetWriter and Linux FFmpeg later. It runs on its own thread behind a 2-frame channel (late frames are dropped). The first frame fixes the size; frames from another lens or rotation are letterboxed into it.
+- **Phone screen** (the phone-buttons bar: 📷 screenshot, ⏺ record, 📁 open folder): *Screenshot* is `adb exec-out screencap -p`. *Record* restarts the screen view's scrcpy in place with `--record`, and stops it by closing its window (Ctrl+C as a fallback), so scrcpy finishes the file, then reopens the plain view. Only one scrcpy (one phone encoder) ever runs per phone. Every change to a view runs on that view's docking thread, which first lets the toolbar go of the scrcpy window.
+- Recording is a flag **alongside** the connection state, not a state itself. The tray shows a red dot while the camera or a screen is recording. *Show last capture* in the tray opens the folder with the file selected.
+- It is user-started only. Videos go to the OS Videos folder and photos and screenshots to Pictures, or to folders picked under **Saving** in the window (`captures.json` in the app config folder), as `PhoneCam_YYYY-MM-DD_HH-MM-SS.*` (screen: `PhoneCam_Screen_…`).
 - It auto-stops if free disk space drops below 1 GB or the connection is lost. The file is always finalized.
 
 ## 6b2. Start at sign-in and updates (app shell)
@@ -187,7 +189,7 @@ the desktop app, `adb` (pinned), the companion APK, the virtual camera component
 | Another adb version running | adb server version mismatch | "Another adb (e.g. Android Studio) is running…" and an option to reuse it |
 | Windows 10 | OS build < 22000 | "Virtual camera needs Windows 11." |
 | Windows "N" edition | Media Foundation missing | "Install the free Media Feature Pack from Windows Settings → Optional features." |
-| Low disk while recording | free space < 1 GB | "Recording stopped: disk almost full. Saved to …" |
+| Low disk while recording | free space < 1 GB | "Recording stopped: the disk is almost full." (the file is kept; *Show in folder*) |
 
 ## 8. Security and privacy
 - Everything stays local: adb over USB, or the LAN (Wireless debugging with TLS pairing on Android 11+; `adb tcpip` on Android 10).

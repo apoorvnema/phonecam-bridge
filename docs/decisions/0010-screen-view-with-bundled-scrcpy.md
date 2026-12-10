@@ -1,6 +1,6 @@
 # 0010 — Screen view with a bundled scrcpy
 
-- **Status:** Accepted
+- **Status:** Accepted; screen screenshots and recording were added by [0012](0012-captures-camera-and-screen.md)
 - **Date:** 2026-12-09
 
 ## Context

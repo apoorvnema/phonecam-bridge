@@ -1,6 +1,7 @@
 //! The controller: owns the virtual camera, the session worker, the device list and the status.
 //! The UI calls its methods and subscribes to changes; it never sets status itself (AGENTS rule 2).
 
+use crate::capture::{Capture, RecordingStatus, PHOTO_TIMEOUT};
 use crate::pipeline::{
     run_session, user_message, LiveSettings, SessionContext, SessionEvent, StreamSettings,
 };
@@ -65,6 +66,8 @@ struct Shared {
     /// Camera paused by the user: phone camera off, apps see the last frame. Kept until resumed
     /// (also across reconnects), never saved.
     paused: AtomicBool,
+    /// Camera photo and recording (user-started only).
+    capture: Capture,
     status: Mutex<Status>,
     status_listeners: Mutex<Vec<Listener<Status>>>,
     devices: Mutex<Vec<Device>>,
@@ -212,6 +215,7 @@ impl Controller {
                 apk: config.apk,
                 live: LiveSettings::new(stored.settings.clone()),
                 paused: AtomicBool::new(false),
+                capture: Capture::default(),
                 stored: Mutex::new(stored),
                 store,
                 status: Mutex::new(Status::default()),
@@ -309,6 +313,45 @@ impl Controller {
         self.shared.paused.load(Ordering::SeqCst)
     }
 
+    // ---- Camera photo and recording (user actions only; the only camera video on disk) ----
+
+    /// Saves the camera picture (upright, as apps get it before fitting) as a PNG at `file`.
+    /// Turns the phone camera on if no app uses it, which takes a moment. Blocks until saved.
+    pub fn take_photo(&self, file: &std::path::Path) -> Result<(), String> {
+        self.require_connected()?;
+        self.shared.capture.photo(file, PHOTO_TIMEOUT)
+    }
+
+    /// Starts recording the camera picture into `file` (`.mp4`). It keeps the phone camera on
+    /// and stops when the user stops it, the phone disconnects or the disk is almost full.
+    pub fn start_recording(&self, file: std::path::PathBuf) -> Result<(), String> {
+        self.require_connected()?;
+        let s = self.shared.live.get();
+        self.shared.capture.start(file, s.fps, s.bitrate)
+    }
+
+    /// Stops the recording and waits until its file is finished. False if none was running.
+    pub fn stop_recording(&self) -> bool {
+        self.shared.capture.stop(None)
+    }
+
+    pub fn recording(&self) -> RecordingStatus {
+        self.shared.capture.status()
+    }
+
+    /// Calls `f` when a recording starts or stops (with the file and why, from any thread).
+    pub fn subscribe_recording(&self, f: impl Fn(&RecordingStatus) + Send + Sync + 'static) {
+        self.shared.capture.subscribe(f);
+    }
+
+    fn require_connected(&self) -> Result<(), String> {
+        if self.status().state == ConnectionState::Connected {
+            Ok(())
+        } else {
+            Err("Connect a phone first.".into())
+        }
+    }
+
     /// Starts streaming `serial` into the virtual camera. Replaces any current connection.
     pub fn connect(&self, serial: &str) {
         self.stop_worker();
@@ -347,6 +390,7 @@ impl Controller {
     }
 
     pub fn disconnect(&self) {
+        self.shared.capture.stop(None);
         self.stop_worker();
         self.shared.generation.fetch_add(1, Ordering::SeqCst);
         self.shared.apply_now(Event::DisconnectRequested);
@@ -517,6 +561,8 @@ impl Controller {
         self.shared.shutting_down.store(true, Ordering::SeqCst);
         self.shared.generation.fetch_add(1, Ordering::SeqCst);
         self.tracker.lock().unwrap().take();
+        // Finish the recording's file before the process ends.
+        self.shared.capture.stop(None);
         if let Some(mut w) = self.worker.lock().unwrap().take() {
             w.stop();
             if let Some(t) = w.thread.take() {
@@ -648,6 +694,7 @@ fn worker_loop(
         stop,
         paused: &shared.paused,
         sender,
+        capture: &shared.capture,
     };
     let is_wifi = serial.parse::<SocketAddr>().is_ok();
     let mut ever_ready = false;
@@ -665,6 +712,14 @@ fn worker_loop(
             }
             SessionEvent::CameraActive(on) => shared.apply(generation, Event::CameraActive(on)),
         });
+        // A recording or photo never outlives its session: the file is finished now.
+        shared.capture.fail_photo(None);
+        if shared
+            .capture
+            .stop(Some("Recording stopped: the phone disconnected.".into()))
+        {
+            tracing::info!("recording stopped with the session");
+        }
         if stop.load(Ordering::SeqCst) {
             return;
         }

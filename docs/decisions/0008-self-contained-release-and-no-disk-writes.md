@@ -1,6 +1,6 @@
 # 0008 — Self-contained release, OS built-in codecs, no disk writes unless recording
 
-- **Status:** Accepted
+- **Status:** Accepted; the recorder (remux, no re-encode) is superseded by [0012](0012-captures-camera-and-screen.md)
 - **Date:** 2026-12-08
 
 ## Context

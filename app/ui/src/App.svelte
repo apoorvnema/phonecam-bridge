@@ -1,14 +1,23 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import * as api from "./api";
-  import type { DeviceInfo, Status, StreamSettings, UpdateInfo, WirelessService } from "./api";
+  import type {
+    CaptureFolder,
+    DeviceInfo,
+    FolderInfo,
+    RecordingStatus,
+    Status,
+    StreamSettings,
+    UpdateInfo,
+    WirelessService,
+  } from "./api";
   import { LABELS, canConnect } from "./api";
 
   let status = $state<Status>({ state: "not_connected", detail: "", device: null });
   let devices = $state<DeviceInfo[]>([]);
   let settings = $state<StreamSettings | null>(null);
   let busy = $state<string | null>(null); // what's running, e.g. "wifi:0123abcd"
-  let notice = $state<{ text: string; error: boolean } | null>(null);
+  let notice = $state<{ text: string; error: boolean; reveal?: boolean } | null>(null);
 
   // "Add a phone over Wi-Fi" panel
   let showAdd = $state(false);
@@ -25,6 +34,34 @@
   $effect(() => localStorage.setItem("pcb.screenButtons", screenButtons ? "on" : "off"));
 
   let paused = $state(false);
+
+  // Camera photo and recording (photos to Pictures, videos to Videos).
+  let recording = $state<RecordingStatus>({ recording: false, file: null, message: null });
+  let recordingSince = $state<number | null>(null);
+  let now = $state(Date.now());
+  const elapsed = $derived.by(() => {
+    if (recordingSince === null) return "";
+    const s = Math.max(0, Math.floor((now - recordingSince) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  });
+  $effect(() => {
+    if (!recording.recording) return;
+    const t = setInterval(() => (now = Date.now()), 500);
+    return () => clearInterval(t);
+  });
+
+  // Where photos/screenshots and recordings are saved.
+  let folders = $state<FolderInfo | null>(null);
+  const folderRows: { which: CaptureFolder; label: string }[] = [
+    { which: "photos", label: "Photos and screenshots" },
+    { which: "videos", label: "Recordings" },
+  ];
+
+  function followRecording(r: RecordingStatus) {
+    if (r.recording && !recording.recording) recordingSince = Date.now();
+    if (!r.recording) recordingSince = null;
+    recording = r;
+  }
   let autostart = $state(false);
   let version = $state("");
   let available = $state<UpdateInfo | null>(null);
@@ -97,6 +134,8 @@
     notice = { text, error };
   }
 
+  const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
   /** Runs an action, showing progress on `key` and any error as a notice. */
   async function run<T>(key: string, f: () => Promise<T>, done?: (v: T) => string | void) {
     busy = key;
@@ -155,7 +194,14 @@
     api.getAutostart().then((on) => (autostart = on)).catch(() => {});
     api.appVersion().then((v) => (version = v));
     api.getUpdate().then((u) => (available = u));
+    api.getRecording().then(followRecording);
+    api.getCaptureFolders().then((f) => (folders = f));
     const off = [
+      api.onRecording(followRecording),
+      api.onCaptured((c) => {
+        notice = { text: `Saved ${c.what}: ${fileName(c.file)}`, error: false, reveal: true };
+      }),
+      api.onNotice((text) => say(text, true)),
       api.onPaused((p) => (paused = p)),
       api.onUpdate((u) => (available = u)),
       api.onWindowHidden(stopPreview),
@@ -210,7 +256,9 @@
 
   {#if notice}
     <p class="notice" class:error={notice.error}>
-      {notice.text} <button class="link" onclick={() => (notice = null)}>✕</button>
+      {notice.text}
+      {#if notice.reveal}<button class="link" onclick={() => api.showLastCapture()}>Show in folder</button>{/if}
+      <button class="link" onclick={() => (notice = null)}>✕</button>
     </p>
   {/if}
 
@@ -265,6 +313,26 @@
           <span class="warn small">Paused: apps see the last frame.</span>
         {:else if !idle && !previewOn}
           <span class="muted small">Turns the phone camera on while open.</span>
+        {/if}
+      </div>
+      <div class="preview-row">
+        <button
+          disabled={status.state !== "connected" || busy === "photo"}
+          title="Saves what the camera shows now as a PNG in your Pictures folder"
+          onclick={() => run("photo", api.takePhoto)}
+        >{busy === "photo" ? "Taking photo…" : "Take photo"}</button>
+        <button
+          class:recording={recording.recording}
+          disabled={status.state !== "connected" && !recording.recording}
+          title={recording.recording
+            ? "Stops and saves the video"
+            : "Records the camera as an .mp4 in your Videos folder (the phone camera stays on)"}
+          onclick={() => run("record", () => api.setRecording(!recording.recording))}
+        >{recording.recording ? "Stop recording" : "Record"}</button>
+        {#if recording.recording}
+          <span class="rec small"><span class="rec-dot"></span>Recording {elapsed}</span>
+        {:else if status.state !== "connected"}
+          <span class="muted small">Connect a phone to take photos or record.</span>
         {/if}
       </div>
       {#if previewError}<p class="warn small">{previewError}</p>{/if}
@@ -445,6 +513,39 @@
     {/if}
   </section>
 
+  {#if folders}
+    <section class="card">
+      <h2>Saving <span class="hint">photos, screenshots and recordings</span></h2>
+      {#each folderRows as row (row.which)}
+        {@const custom = row.which === "photos" ? folders.photos_custom : folders.videos_custom}
+        <div class="folder">
+          <div class="grow">
+            <span class="small">{row.label}</span>
+            <p class="muted small path" title={folders[row.which]}>
+              {folders[row.which]}{#if !custom} <span class="tag">default</span>{/if}
+            </p>
+          </div>
+          <button
+            disabled={busy !== null}
+            onclick={() => run(`folder:${row.which}`, () => api.chooseCaptureFolder(row.which), (f) => {
+              folders = f;
+            })}>{busy === `folder:${row.which}` ? "Choosing…" : "Change…"}</button
+          >
+          <button class="link" onclick={() => run("open", () => api.openCaptureFolder(row.which))}>Open</button>
+          {#if custom}
+            <button
+              class="link"
+              title="Back to the Windows folder"
+              onclick={() => run("reset", () => api.resetCaptureFolder(row.which), (f) => {
+                folders = f;
+              })}>Reset</button
+            >
+          {/if}
+        </div>
+      {/each}
+    </section>
+  {/if}
+
   <section class="card">
     <h2>App {#if version}<span class="hint">v{version}</span>{/if}</h2>
     <label class="check small">
@@ -514,6 +615,13 @@
     accent-color: var(--accent, #4f8cff); cursor: pointer;
   }
   .preview-row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+  button.recording { background: #ef4444; border-color: #ef4444; color: #fff; }
+  .rec { display: inline-flex; align-items: center; gap: 6px; color: #ef4444; font-variant-numeric: tabular-nums; }
+  .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; animation: pulse 1.2s infinite; }
+  .notice .link { margin-left: 8px; }
+  .folder { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--border); }
+  .folder:first-of-type { border-top: none; }
+  .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preview { width: 100%; margin-top: 8px; border-radius: 8px; background: #000; aspect-ratio: 16 / 9; }
   button.link { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
   button.link.heading { font-size: 13px; font-weight: 600; color: var(--text); }

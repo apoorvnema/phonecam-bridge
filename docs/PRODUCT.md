@@ -29,15 +29,15 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 3. First time only: the user pairs by typing the 6-digit pairing code (and, if the phone isn't discovered, its IP:port).
 4. User clicks **Connect**. Later sessions reconnect without pairing.
 
-### 3. Recording (optional)
-1. While connected, the user clicks **Record** in the window or tray menu.
-2. The tray icon shows a red dot. Video is saved as `.mp4` to the Videos folder.
-3. **Stop recording** finishes the file. Recording never starts on its own.
+### 3. Photos and recording (optional)
+1. While connected, the user clicks **Take photo** or **Record** in the window or the tray menu (camera), or the 📷 / ⏺ buttons on the phone-buttons bar next to the screen view (phone screen; 📁 opens the folder).
+2. While recording, the tray icon shows a red dot. Photos and screenshots are saved as `.png` to Pictures, videos as `.mp4` to Videos. Both folders can be changed under **Saving** in the window.
+3. **Stop recording** finishes the file. Nothing is captured on its own. *Show last capture* opens the folder.
 
 ### 4. Background use
 - Closing the window hides it to the tray; the camera keeps working.
 - The tray icon and tooltip always show the current status.
-- The tray menu offers: Show window, Connect/Disconnect, Front/Back camera, Record/Stop recording, Start at login, Quit.
+- The tray menu offers: Show window, Connect/Disconnect, Front/Back camera, Pause, Take camera photo, Record/Stop camera recording, Show last capture, Updates, Quit.
 
 ## Functional requirements
 | ID | Requirement | Phase |
@@ -61,7 +61,7 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F18 | Check for app updates and install them with one click | 1.x |
 | F16 | **Screen view**: see and control the phone screen (bundled scrcpy), with an optional docked bar of phone buttons | 1.x |
 | F14 | Phone microphone as a virtual mic | out of scope for now |
-| F15 | **Recording mode**: user-started MP4 recording (no re-encode); the only feature that writes video to disk | 1 |
+| F15 | **Photos and recording**: user-started camera photo/MP4 and phone-screen screenshot/MP4; the only features that write video or pictures to disk ([ADR 0012](decisions/0012-captures-camera-and-screen.md)) | 1 |
 
 ## Non-functional requirements
 - **Latency:** < 150 ms glass-to-glass over USB; < 250 ms over good Wi-Fi.

@@ -54,10 +54,10 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [ ] Close-to-tray, restore from the tray, single instance, start at login (opt-in).
 - [ ] Tray menu: Show, Connect/Disconnect, Front/Back, Start at login, Open logs, Quit.
 
-### M5b — Recording mode
-- [ ] Record / Stop recording in the window and tray; red-dot tray indicator.
-- [ ] MP4 via the OS muxer, no re-encode; file plays in the default player.
-- [ ] Auto-stop on low disk (< 1 GB) or disconnect; the file is always finalized.
+### M5b — Photos and recording
+- [x] Record / Stop recording and Take photo in the window and tray; red-dot tray indicator. Screenshot and Record on the phone-buttons bar for the screen view. ✅ 2026-12-10, checked live (Android 10 test phone over Wi-Fi): camera photo, photo while paused, an 8 s camera recording across a pause, each giving a finished file. Screen recording from the sidebar was checked in the running app: the screen view reopens in place, and the file plays. Capture folders can be changed in the window.
+- [x] MP4 via the OS encoder and muxer (re-encoded, so rotation and lens/quality changes are kept; ADR 0012).
+- [ ] Auto-stop on low disk (< 1 GB) or disconnect; the file is always finalized. Written and unit-tested; low disk not yet tried for real.
 - [ ] Verified: a 1-hour stream with recording **off** writes no video to disk.
 
 ### M6 — Reliability
