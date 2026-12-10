@@ -6,6 +6,7 @@
 #[cfg(all(windows, feature = "portable"))]
 mod portable;
 mod screen;
+mod update;
 
 use phonecam_adb::Adb;
 use phonecam_core::{
@@ -19,8 +20,10 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 
 const TRAY_ID: &str = "main";
+/// Command-line flags the autostart entry passes: start in the tray and connect the phone.
+const AUTOSTART_ARGS: [&str; 2] = ["--hidden", "--connect"];
 
-struct AppState {
+pub(crate) struct AppState {
     core: Arc<Controller>,
     screens: screen::Screens,
 }
@@ -55,9 +58,68 @@ fn get_settings(state: State<'_, AppState>) -> StreamSettings {
 #[tauri::command]
 fn set_settings(app: AppHandle, state: State<'_, AppState>, settings: StreamSettings) {
     state.core.set_settings(settings);
-    if let Some(lens) = app.try_state::<LensItem>() {
-        lens.render(&state.core.settings());
+    if let Some(tray) = app.try_state::<TrayItems>() {
+        tray.render_lens(&state.core.settings());
     }
+}
+
+#[tauri::command]
+fn get_paused(state: State<'_, AppState>) -> bool {
+    state.core.paused()
+}
+
+/// Pause: the phone camera turns off and apps keep seeing the last frame.
+#[tauri::command]
+fn set_paused(app: AppHandle, paused: bool) {
+    apply_paused(&app, paused);
+}
+
+fn apply_paused(app: &AppHandle, paused: bool) {
+    let core = &app.state::<AppState>().core;
+    core.set_paused(paused);
+    if let Some(tray) = app.try_state::<TrayItems>() {
+        tray.render_pause(paused);
+    }
+    let _ = app.emit("paused", paused);
+}
+
+#[tauri::command]
+fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+/// Start with the OS sign-in, in the tray, connecting the phone if exactly one is ready.
+#[tauri::command]
+fn set_autostart(app: AppHandle, on: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    if on {
+        launcher.enable()
+    } else {
+        launcher.disable()
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_update(app: AppHandle) -> Option<update::UpdateInfo> {
+    app.state::<update::Updates>().0.lock().unwrap().clone()
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<update::UpdateInfo>, String> {
+    update::check(&app).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install(&app).await
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 #[tauri::command]
@@ -168,6 +230,12 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app);
         }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(AUTOSTART_ARGS.to_vec()),
+        ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Updates::default())
         .invoke_handler(tauri::generate_handler![
             get_status,
             list_devices,
@@ -187,7 +255,15 @@ fn main() {
             screen_available,
             show_screen,
             hide_screen,
-            press_button
+            press_button,
+            get_paused,
+            set_paused,
+            get_autostart,
+            set_autostart,
+            get_update,
+            check_update,
+            install_update,
+            app_version
         ])
         .setup(|app| {
             let (core, screens) = build_controller(app.handle());
@@ -208,10 +284,22 @@ fn main() {
                         let mut s = core.settings();
                         s.camera = if s.camera == "front" { "back" } else { "front" }.into();
                         core.set_settings(s);
-                        if let Some(m) = app.try_state::<LensItem>() {
-                            m.render(&core.settings());
+                        if let Some(m) = app.try_state::<TrayItems>() {
+                            m.render_lens(&core.settings());
                         }
                         let _ = app.emit("settings", core.settings());
+                    }
+                    "pause" => {
+                        let paused = app.state::<AppState>().core.paused();
+                        apply_paused(app, !paused);
+                    }
+                    "update" => {
+                        // Found: show the window, where Install is. Not yet: check now.
+                        show_window(app);
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = update::check(&app).await;
+                        });
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -228,9 +316,13 @@ fn main() {
                 })
                 .build(app)?;
 
-            let lens = LensItem(menu.lens.clone());
-            lens.render(&core.settings());
-            app.manage(lens);
+            let items = TrayItems {
+                lens: menu.lens.clone(),
+                pause: menu.pause.clone(),
+                update: menu.update.clone(),
+            };
+            items.render_lens(&core.settings());
+            app.manage(items);
 
             let handle = app.handle().clone();
             core.subscribe_devices(move |devices| {
@@ -248,27 +340,18 @@ fn main() {
                 }
                 let _ = handle.emit("status", status);
             });
-            // `--connect`: connect to the only ready phone at launch (used by autostart and tests).
+            // `--connect`: connect to the only ready phone at launch (used by autostart and
+            // tests). At sign-in adb and Wi-Fi can take a while, so keep looking for a bit.
             if std::env::args().any(|a| a == "--connect") {
                 let core = Arc::clone(&core);
-                std::thread::spawn(move || {
-                    // Give track-devices a moment to report.
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    let ready: Vec<_> = core
-                        .devices()
-                        .into_iter()
-                        .filter(|d| d.state == "ready")
-                        .collect();
-                    match ready.as_slice() {
-                        [one] => core.connect(&one.serial),
-                        _ => tracing::warn!(
-                            count = ready.len(),
-                            "--connect needs exactly one ready phone"
-                        ),
-                    }
-                });
+                std::thread::spawn(move || auto_connect(&core));
+            }
+            // `--hidden` (autostart): stay in the tray. The window is created hidden.
+            if !std::env::args().any(|a| a == "--hidden") {
+                show_window(app.handle());
             }
             app.manage(AppState { core, screens });
+            update::start_checks(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -294,6 +377,36 @@ fn main() {
             }
         }
     });
+}
+
+/// Connects the only ready phone, waiting up to a minute for one to show up. Gives up if the
+/// user connects (or more than one phone is ready) meanwhile.
+fn auto_connect(core: &Controller) {
+    use std::time::{Duration, Instant};
+    let end = Instant::now() + Duration::from_secs(60);
+    // Give track-devices a moment to report.
+    std::thread::sleep(Duration::from_secs(2));
+    loop {
+        if !phonecam_core::can_connect(core.status().state) {
+            return; // the user connected already
+        }
+        let ready: Vec<_> = core
+            .devices()
+            .into_iter()
+            .filter(|d| d.state == "ready")
+            .collect();
+        match ready.as_slice() {
+            [one] => return core.connect(&one.serial),
+            [] if Instant::now() < end => std::thread::sleep(Duration::from_secs(2)),
+            _ => {
+                tracing::warn!(
+                    count = ready.len(),
+                    "--connect needs exactly one ready phone"
+                );
+                return;
+            }
+        }
+    }
 }
 
 fn build_controller(app: &AppHandle) -> (Controller, screen::Screens) {
@@ -410,15 +523,36 @@ struct TrayMenu {
     status: MenuItem<Wry>,
     disconnect: MenuItem<Wry>,
     lens: MenuItem<Wry>,
+    pause: MenuItem<Wry>,
+    update: MenuItem<Wry>,
 }
 
-/// The tray's "Switch to … camera" item, kept in app state so the UI and tray stay in sync.
-struct LensItem(MenuItem<Wry>);
+/// Tray items whose text follows app state, kept in app state so the UI and tray stay in sync.
+pub(crate) struct TrayItems {
+    lens: MenuItem<Wry>,
+    pause: MenuItem<Wry>,
+    update: MenuItem<Wry>,
+}
 
-impl LensItem {
-    fn render(&self, s: &StreamSettings) {
+impl TrayItems {
+    fn render_lens(&self, s: &StreamSettings) {
         let other = if s.camera == "front" { "back" } else { "front" };
-        let _ = self.0.set_text(format!("Switch to {other} camera"));
+        let _ = self.lens.set_text(format!("Switch to {other} camera"));
+    }
+
+    fn render_pause(&self, paused: bool) {
+        let _ = self.pause.set_text(if paused {
+            "Resume camera"
+        } else {
+            "Pause camera (keep last frame)"
+        });
+    }
+
+    pub(crate) fn render_update(&self, found: Option<&update::UpdateInfo>) {
+        let _ = self.update.set_text(match found {
+            Some(u) => format!("Update to {}…", u.version),
+            None => "Check for updates".into(),
+        });
     }
 }
 
@@ -427,6 +561,14 @@ impl TrayMenu {
         let status = MenuItem::with_id(app, "status", "Not connected", false, None::<&str>)?;
         let disconnect = MenuItem::with_id(app, "disconnect", "Disconnect", false, None::<&str>)?;
         let lens = MenuItem::with_id(app, "switch_lens", "Switch camera", true, None::<&str>)?;
+        let pause = MenuItem::with_id(
+            app,
+            "pause",
+            "Pause camera (keep last frame)",
+            true,
+            None::<&str>,
+        )?;
+        let update = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
         let menu = Menu::with_items(
             app,
             &[
@@ -434,8 +576,10 @@ impl TrayMenu {
                 &PredefinedMenuItem::separator(app)?,
                 &MenuItem::with_id(app, "show", "Open PhoneCam Bridge", true, None::<&str>)?,
                 &lens,
+                &pause,
                 &disconnect,
                 &PredefinedMenuItem::separator(app)?,
+                &update,
                 &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
             ],
         )?;
@@ -444,6 +588,8 @@ impl TrayMenu {
             status,
             disconnect,
             lens,
+            pause,
+            update,
         })
     }
 

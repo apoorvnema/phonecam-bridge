@@ -4,6 +4,8 @@ name: Release
 #   - the Windows installer (setup.exe; registers the camera)
 #   - the portable Windows exe (one file; registers the camera with a UAC prompt on first run)
 #   - the companion APK (installed on the phone automatically; also offered for manual install)
+#   - latest.json + the installer's signature, read by the app's updater (ADR 0011)
+# Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (the updater key; see docs/DEVELOPMENT.md).
 on:
   push:
     tags: ["v*"]
@@ -51,6 +53,9 @@ jobs:
 
       - name: Build installer
         working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npm ci
           npm run bundle
@@ -59,7 +64,22 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist-release | Out-Null
-          Copy-Item "target/release/bundle/nsis/*-setup.exe" "dist-release/PhoneCam-Bridge_${env:VERSION}_x64-setup.exe"
+          $setup = "PhoneCam-Bridge_${env:VERSION}_x64-setup.exe"
+          Copy-Item "target/release/bundle/nsis/*-setup.exe" "dist-release/$setup"
+          # The updater's manifest: where the installer is and its signature.
+          $sig = Get-Content -Raw (Get-Item "target/release/bundle/nsis/*-setup.exe.sig").FullName
+          $notes = Get-Content -Raw "docs/release-notes/${{ github.ref_name }}.md"
+          @{
+            version  = $env:VERSION
+            notes    = $notes
+            pub_date = (Get-Date).ToUniversalTime().ToString("o")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $sig.Trim()
+                url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/$setup"
+              }
+            }
+          } | ConvertTo-Json -Depth 4 | Out-File -Encoding utf8NoBOM latest.json
 
       - name: Build portable exe
         working-directory: app
@@ -81,5 +101,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = Get-ChildItem dist-release -File | ForEach-Object { $_.FullName }
+          # latest.json stays out of SHA256SUMS; the updater checks the installer's signature instead.
+          $files = @(Get-ChildItem dist-release -File | ForEach-Object { $_.FullName }) + "latest.json"
           gh release create "${{ github.ref_name }}" @files --title "PhoneCam Bridge ${{ github.ref_name }}" --notes-file docs/release-notes/${{ github.ref_name }}.md

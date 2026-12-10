@@ -62,6 +62,9 @@ struct Shared {
     store: Store,
     stored: Mutex<Stored>,
     live: LiveSettings,
+    /// Camera paused by the user: phone camera off, apps see the last frame. Kept until resumed
+    /// (also across reconnects), never saved.
+    paused: AtomicBool,
     status: Mutex<Status>,
     status_listeners: Mutex<Vec<Listener<Status>>>,
     devices: Mutex<Vec<Device>>,
@@ -208,6 +211,7 @@ impl Controller {
                 adb: config.adb,
                 apk: config.apk,
                 live: LiveSettings::new(stored.settings.clone()),
+                paused: AtomicBool::new(false),
                 stored: Mutex::new(stored),
                 store,
                 status: Mutex::new(Status::default()),
@@ -293,6 +297,16 @@ impl Controller {
         let mut stored = self.shared.stored.lock().unwrap();
         stored.settings = settings;
         self.shared.store.save(&stored);
+    }
+
+    /// Pauses or resumes the camera. Paused, the phone camera turns off and apps keep seeing the
+    /// last frame. Works while connected or not; takes effect within one loop tick.
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::SeqCst);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.shared.paused.load(Ordering::SeqCst)
     }
 
     /// Starts streaming `serial` into the virtual camera. Replaces any current connection.
@@ -632,6 +646,7 @@ fn worker_loop(
         live: &shared.live,
         camera: &shared.camera,
         stop,
+        paused: &shared.paused,
         sender,
     };
     let is_wifi = serial.parse::<SocketAddr>().is_ok();

@@ -3,6 +3,9 @@
 //! - **On demand:** the phone camera runs only while an app uses the webcam (`consumer_active`).
 //!   Connected but unused, the phone just keeps an idle socket open.
 //! - **Live settings:** lens, quality and rotation change without reconnecting.
+//! - **No blank gaps:** while the phone sends nothing (switching lens, restarting the encoder) the
+//!   last frame is repeated, so apps see a still picture instead of the placeholder.
+//! - **Pause:** the phone camera turns off and apps keep seeing the last frame until resumed.
 //! - A reader thread owns the socket; this loop reacts to messages, the camera and settings.
 //!
 //! Everything stays in memory.
@@ -28,6 +31,9 @@ pub const IDLE_GRACE: Duration = Duration::from_secs(5);
 /// A streaming phone that sends nothing for this long counts as lost. Restarting the encoder for a new
 /// quality takes up to ~4 s on the Android 10 test phone.
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(8);
+/// With no new frame for this long, the last one is sent again. Well below the camera DLL's
+/// 1 s staleness limit, well above a normal frame interval.
+pub const HOLD_REPEAT: Duration = Duration::from_millis(250);
 
 /// How to turn the picture. `Auto` uses the phone's sensor and how the phone is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -128,6 +134,8 @@ pub(crate) struct SessionContext<'a> {
     pub live: &'a LiveSettings,
     pub camera: &'a Mutex<Option<Box<dyn VirtualCamera>>>,
     pub stop: &'a AtomicBool,
+    /// Set by the user: the phone camera stays off and apps see the last frame.
+    pub paused: &'a AtomicBool,
     /// Filled with a sender while connected, so `disconnect` can close the socket at once.
     pub sender: &'a Mutex<Option<ControlSender>>,
 }
@@ -176,6 +184,17 @@ pub(crate) fn run_session(
     result
 }
 
+/// The last picture sent to the camera, upright, kept to fill gaps and to show while paused.
+struct Held {
+    upright: Vec<u8>,
+    width: u32,
+    height: u32,
+    /// `upright` fitted to the app's size last time, so repeats don't redo the work.
+    fitted: Vec<u8>,
+    fitted_size: (u32, u32),
+    sent_at: Instant,
+}
+
 /// Where the picture comes from, as the phone last described it.
 struct SourceInfo {
     sensor_orientation: u32,
@@ -196,6 +215,7 @@ struct Streamer<'a, 'c> {
     source: Option<SourceInfo>,
     /// How the phone is held (0/90/180/270), from `Orientation` messages.
     device_orientation: u32,
+    held: Option<Held>,
 }
 
 impl<'a, 'c> Streamer<'a, 'c> {
@@ -214,6 +234,7 @@ impl<'a, 'c> Streamer<'a, 'c> {
             decoder: None,
             source: None,
             device_orientation: 0,
+            held: None,
         }
     }
 
@@ -228,6 +249,7 @@ impl<'a, 'c> Streamer<'a, 'c> {
             }
             self.follow_consumer(events)?;
             self.apply_settings()?;
+            self.repeat_held()?;
             match rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(Ok(msg)) => {
                     self.last_message = Instant::now();
@@ -259,29 +281,70 @@ impl<'a, 'c> Streamer<'a, 'c> {
             .filter(|c| c.active && c.width > 0 && c.height > 0)
     }
 
-    /// Turns the phone camera on when an app uses the webcam, off after [`IDLE_GRACE`].
+    /// Turns the phone camera on when an app uses the webcam, off after [`IDLE_GRACE`], or at
+    /// once when paused.
     fn follow_consumer(
         &mut self,
         events: &mut dyn FnMut(SessionEvent),
     ) -> Result<(), PipelineError> {
-        let wanted = self.consumer().is_some();
-        if wanted {
+        let in_use = self.consumer().is_some();
+        let paused = self.cx.paused.load(Ordering::SeqCst);
+        if in_use && !paused {
             self.idle_since = None;
             if !self.streaming {
                 self.start_video()?;
             }
         } else if self.streaming {
             let since = *self.idle_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= IDLE_GRACE {
-                tracing::info!("no app uses the webcam: turning the phone camera off");
+            if paused || since.elapsed() >= IDLE_GRACE {
+                if paused {
+                    tracing::info!("paused: turning the phone camera off, holding the last frame");
+                } else {
+                    tracing::info!("no app uses the webcam: turning the phone camera off");
+                }
                 self.send(&Control::StopVideo)?;
                 self.streaming = false;
                 self.decoder = None;
-                if self.announced_active {
-                    self.announced_active = false;
-                    events(SessionEvent::CameraActive(false));
-                }
             }
+        }
+        // While paused an app still uses the camera (it sees the held frame).
+        if !in_use && !self.streaming {
+            self.held = None;
+            if self.announced_active {
+                self.announced_active = false;
+                events(SessionEvent::CameraActive(false));
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends the last frame again when no new one came for [`HOLD_REPEAT`], so the camera never
+    /// falls back to its placeholder during a lens switch, an encoder restart or a pause.
+    fn repeat_held(&mut self) -> Result<(), PipelineError> {
+        if self
+            .held
+            .as_ref()
+            .is_none_or(|h| h.sent_at.elapsed() < HOLD_REPEAT)
+        {
+            return Ok(());
+        }
+        let Some(c) = self.consumer() else {
+            return Ok(());
+        };
+        let held = self.held.as_mut().expect("checked above");
+        if held.fitted_size != (c.width, c.height) {
+            held.fitted = nv12::fit(&held.upright, held.width, held.height, c.width, c.height);
+            held.fitted_size = (c.width, c.height);
+        }
+        held.sent_at = Instant::now();
+        let mut cam = self.cx.camera.lock().unwrap();
+        if let Some(vcam) = cam.as_mut() {
+            vcam.push_frame(&Nv12Frame {
+                width: c.width,
+                height: c.height,
+                data: &held.fitted,
+            })
+            .map_err(PipelineError::Camera)?;
         }
         Ok(())
     }
@@ -407,17 +470,30 @@ impl<'a, 'c> Streamer<'a, 'c> {
         let Some(c) = self.consumer() else {
             return Ok(());
         };
+        if self.cx.paused.load(Ordering::SeqCst) {
+            return Ok(()); // frames still in flight after pausing: keep the held one
+        }
         let (rotated, rw, rh) = nv12::rotate(data, w, h, self.rotation());
         let fitted = nv12::fit(&rotated, rw, rh, c.width, c.height);
-        let mut cam = self.cx.camera.lock().unwrap();
-        if let Some(vcam) = cam.as_mut() {
-            vcam.push_frame(&Nv12Frame {
-                width: c.width,
-                height: c.height,
-                data: &fitted,
-            })
-            .map_err(PipelineError::Camera)?;
+        {
+            let mut cam = self.cx.camera.lock().unwrap();
+            if let Some(vcam) = cam.as_mut() {
+                vcam.push_frame(&Nv12Frame {
+                    width: c.width,
+                    height: c.height,
+                    data: &fitted,
+                })
+                .map_err(PipelineError::Camera)?;
+            }
         }
+        self.held = Some(Held {
+            upright: rotated,
+            width: rw,
+            height: rh,
+            fitted,
+            fitted_size: (c.width, c.height),
+            sent_at: Instant::now(),
+        });
         Ok(())
     }
 }
@@ -501,6 +577,133 @@ mod tests {
         assert_eq!(auto_rotation(270, "front", 0), 270);
         assert_eq!(auto_rotation(270, "front", 270), 0);
         assert_eq!(auto_rotation(270, "front", 90), 180);
+    }
+
+    /// Records pushed frames; the "app" uses it at 4x2.
+    struct FakeCamera {
+        pushed: std::sync::Arc<Mutex<Vec<Vec<u8>>>>,
+        in_use: bool,
+    }
+
+    impl VirtualCamera for FakeCamera {
+        fn consumer(&mut self) -> Option<ConsumerState> {
+            Some(ConsumerState {
+                active: self.in_use,
+                width: 4,
+                height: 2,
+            })
+        }
+        fn push_frame(&mut self, frame: &Nv12Frame) -> Result<bool, BoxError> {
+            self.pushed.lock().unwrap().push(frame.data.to_vec());
+            Ok(true)
+        }
+    }
+
+    struct Rig {
+        adb: Adb,
+        live: LiveSettings,
+        camera: Mutex<Option<Box<dyn VirtualCamera>>>,
+        stop: AtomicBool,
+        paused: AtomicBool,
+        sender: Mutex<Option<ControlSender>>,
+        pushed: std::sync::Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let pushed = std::sync::Arc::new(Mutex::new(Vec::new()));
+            Self {
+                adb: Adb::new(),
+                live: LiveSettings::default(),
+                camera: Mutex::new(Some(Box::new(FakeCamera {
+                    pushed: pushed.clone(),
+                    in_use: true,
+                }))),
+                stop: AtomicBool::new(false),
+                paused: AtomicBool::new(false),
+                sender: Mutex::new(None),
+                pushed,
+            }
+        }
+        fn cx(&self) -> SessionContext<'_> {
+            SessionContext {
+                adb: &self.adb,
+                apk: None,
+                live: &self.live,
+                camera: &self.camera,
+                stop: &self.stop,
+                paused: &self.paused,
+                sender: &self.sender,
+            }
+        }
+        fn pushes(&self) -> usize {
+            self.pushed.lock().unwrap().len()
+        }
+    }
+
+    fn cameras() -> Vec<CameraInfo> {
+        vec![CameraInfo {
+            id: "0".into(),
+            facing: "back".into(),
+            sizes: vec!["1280x720".into()],
+            fps: vec![30],
+            sensor_orientation: 90,
+        }]
+    }
+
+    const FRAME: [u8; 12] = [7; 12]; // 4x2 NV12
+
+    #[test]
+    fn repeats_the_last_frame_during_gaps() {
+        let rig = Rig::new();
+        let cx = rig.cx();
+        let cams = cameras();
+        let mut s = Streamer::new(&cx, &cams);
+        s.repeat_held().unwrap();
+        assert_eq!(rig.pushes(), 0, "nothing to repeat before the first frame");
+
+        s.publish(&FRAME, 4, 2).unwrap();
+        assert_eq!(rig.pushes(), 1);
+        s.repeat_held().unwrap();
+        assert_eq!(rig.pushes(), 1, "a fresh frame isn't repeated");
+
+        s.held.as_mut().unwrap().sent_at -= HOLD_REPEAT;
+        s.repeat_held().unwrap();
+        assert_eq!(rig.pushes(), 2);
+        assert_eq!(rig.pushed.lock().unwrap()[1], FRAME.to_vec());
+    }
+
+    #[test]
+    fn pause_stops_the_phone_camera_and_keeps_the_last_frame() {
+        let rig = Rig::new();
+        let cx = rig.cx();
+        let cams = cameras();
+        let mut s = Streamer::new(&cx, &cams);
+        let events = std::cell::RefCell::new(Vec::new());
+        let mut on = |e: SessionEvent| {
+            if let SessionEvent::CameraActive(a) = e {
+                events.borrow_mut().push(a)
+            }
+        };
+        s.follow_consumer(&mut on).unwrap();
+        assert!(s.streaming, "an app uses the camera: phone camera on");
+        s.announced_active = true; // as after the first decoded frame
+        s.publish(&FRAME, 4, 2).unwrap();
+
+        rig.paused.store(true, Ordering::SeqCst);
+        s.follow_consumer(&mut on).unwrap();
+        assert!(!s.streaming, "paused: phone camera off at once");
+        assert!(s.held.is_some(), "the last frame is kept");
+        s.publish(&[9; 12], 4, 2).unwrap();
+        assert_eq!(rig.pushes(), 1, "late frames after pausing are dropped");
+        s.held.as_mut().unwrap().sent_at -= HOLD_REPEAT;
+        s.repeat_held().unwrap();
+        assert_eq!(rig.pushed.lock().unwrap().last().unwrap(), &FRAME.to_vec());
+        assert!(events.borrow().is_empty(), "still in use while paused");
+
+        rig.paused.store(false, Ordering::SeqCst);
+        s.follow_consumer(&mut on).unwrap();
+        assert!(s.streaming, "resumed: phone camera on again");
     }
 
     #[test]

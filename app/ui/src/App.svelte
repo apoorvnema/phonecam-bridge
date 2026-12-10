@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import * as api from "./api";
-  import type { DeviceInfo, Status, StreamSettings, WirelessService } from "./api";
+  import type { DeviceInfo, Status, StreamSettings, UpdateInfo, WirelessService } from "./api";
   import { LABELS, canConnect } from "./api";
 
   let status = $state<Status>({ state: "not_connected", detail: "", device: null });
@@ -23,6 +23,20 @@
   let screenOk = $state(false);
   let screenButtons = $state(localStorage.getItem("pcb.screenButtons") !== "off");
   $effect(() => localStorage.setItem("pcb.screenButtons", screenButtons ? "on" : "off"));
+
+  let paused = $state(false);
+  let autostart = $state(false);
+  let version = $state("");
+  let available = $state<UpdateInfo | null>(null);
+
+  async function toggleAutostart(on: boolean) {
+    try {
+      await api.setAutostart(on);
+      autostart = on;
+    } catch (e) {
+      say(String(e), true);
+    }
+  }
 
   // Camera preview: opens the "PhoneCam Bridge" camera like any other app would.
   let previewOn = $state(false);
@@ -137,7 +151,13 @@
     api.getSettings().then((s) => (settings = s));
     api.listDevices().then((d) => (devices = d));
     api.screenAvailable().then((ok) => (screenOk = ok));
+    api.getPaused().then((p) => (paused = p));
+    api.getAutostart().then((on) => (autostart = on)).catch(() => {});
+    api.appVersion().then((v) => (version = v));
+    api.getUpdate().then((u) => (available = u));
     const off = [
+      api.onPaused((p) => (paused = p)),
+      api.onUpdate((u) => (available = u)),
       api.onWindowHidden(stopPreview),
       api.onStatus((s) => (status = s)),
       api.onDevices((d) => (devices = d)),
@@ -171,6 +191,22 @@
       <button onclick={api.dismiss}>Dismiss</button>
     {/if}
   </section>
+
+  {#if available}
+    <section class="update">
+      <span class="grow">Version {available.version} is available.</span>
+      <button
+        class="primary"
+        disabled={busy !== null}
+        title={available.can_install
+          ? "Downloads and installs it, then restarts. The camera stops for a moment."
+          : "Opens the download page"}
+        onclick={() => run("update", api.installUpdate)}
+      >
+        {#if !available.can_install}Download{:else if busy === "update"}Installing…{:else}Install and restart{/if}
+      </button>
+    </section>
+  {/if}
 
   {#if notice}
     <p class="notice" class:error={notice.error}>
@@ -218,7 +254,18 @@
             Preview camera
           </button>
         {/if}
-        {#if !idle && !previewOn}<span class="muted small">Turns the phone camera on while open.</span>{/if}
+        <button
+          class:primary={paused}
+          title={paused
+            ? "Turns the phone camera back on"
+            : "Turns the phone camera off; apps keep showing the last frame"}
+          onclick={() => api.setPaused(!paused)}
+        >{paused ? "Resume" : "Pause"}</button>
+        {#if paused}
+          <span class="warn small">Paused: apps see the last frame.</span>
+        {:else if !idle && !previewOn}
+          <span class="muted small">Turns the phone camera on while open.</span>
+        {/if}
       </div>
       {#if previewError}<p class="warn small">{previewError}</p>{/if}
       {#if previewOn}
@@ -398,6 +445,26 @@
     {/if}
   </section>
 
+  <section class="card">
+    <h2>App {#if version}<span class="hint">v{version}</span>{/if}</h2>
+    <label class="check small">
+      <input
+        type="checkbox"
+        checked={autostart}
+        onchange={(e) => toggleAutostart(e.currentTarget.checked)}
+      />
+      Start with Windows (in the tray, and connect the phone if exactly one is ready)
+    </label>
+    {#if !available}
+      <button
+        class="link check-update"
+        disabled={busy !== null}
+        onclick={() =>
+          run("check", api.checkUpdate, (u) => (u ? undefined : "PhoneCam Bridge is up to date."))}
+      >{busy === "check" ? "Checking…" : "Check for updates"}</button>
+    {/if}
+  </section>
+
   <p class="muted footer">
     The phone camera is on only while an app uses “PhoneCam Bridge”. Closing this window keeps
     the bridge running; quit from the tray icon.
@@ -463,4 +530,9 @@
   }
   input.code { width: 72px; }
   .footer { font-size: 12px; text-align: center; }
+  .update {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--accent, #4f8cff);
+  }
+  button.check-update { margin-top: 8px; }
 </style>

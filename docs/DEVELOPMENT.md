@@ -65,6 +65,8 @@ npm run bundle                              # installer: target/release/bundle/n
 - `app/src-tauri` is a workspace member but not a *default* member: it needs `app/dist` to exist. Plain `cargo build/test/clippy` skip it; use `cargo clippy --workspace` after `npm run build`.
 - `npm run bundle` adds the companion APK and `third_party/adb` as resources (`tauri.bundle.conf.json`), so both must exist first. Dev builds find the APK in `android/app/build/…` instead.
 - `npm run bundle` also packs the camera DLL (build `native/windows-vcam` first); the installer registers it. For development keep using `scripts/dev-register-vcam.ps1`.
+- `npm run bundle` signs the installer for the updater (ADR 0011), so set `TAURI_SIGNING_PRIVATE_KEY` to the key file's contents or path first (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if it has one). The key is never committed. CI reads both from repo secrets. The public half is `plugins.updater.pubkey` in `tauri.conf.json`.
+- The app starts hidden with `--hidden` (as autostart runs it). Otherwise it shows its window.
 
 ## Releases
 1. Bump the version in `Cargo.toml` (workspace), `app/package.json` (+ lockfile) and `versionName` in `android/app/build.gradle.kts`.

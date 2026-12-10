@@ -15,6 +15,7 @@ They explain *why* the code looks the way it does, so nobody has to re-argue set
 | [0008](0008-self-contained-release-and-no-disk-writes.md) | Self-contained release, OS built-in codecs, no disk writes unless recording | Accepted |
 | [0009](0009-camera-on-demand.md) | Phone camera on demand; "Connected" means the session is up | Accepted |
 | [0010](0010-screen-view-with-bundled-scrcpy.md) | Screen view with a bundled scrcpy and a docked phone-buttons bar | Accepted |
+| [0011](0011-app-updates-from-github-releases.md) | App updates from GitHub releases, installed on a click | Accepted |
 
 ## Writing a new ADR
 Copy [template.md](template.md) to `NNNN-short-title.md` with the next number. Keep it under one page.

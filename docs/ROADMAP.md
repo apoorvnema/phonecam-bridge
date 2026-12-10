@@ -77,6 +77,8 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [x] Screen view (ADR 0010): "Show screen" per phone opens bundled scrcpy 5.0.1; docked phone-buttons bar (setting to hide it). Tested: scrcpy runs on the Android 10 phone over Wi-Fi with our adb. Docking and buttons need a by-eye check.
 - [x] On-demand camera: the phone camera runs only while an app uses the webcam (F12, [ADR 0009](decisions/0009-camera-on-demand.md)). Verified: on when an app opens the webcam, off 5 s after it closes.
 - [ ] Live preview in the window.
+- [x] Pause camera: the phone camera turns off and apps keep the last frame (window + tray). Lens switches and quality changes now repeat the last frame instead of flashing the placeholder. Unit-tested; needs a by-eye check in a video app.
+- [x] Start with Windows (opt-in; tray, auto-connect) and app updates from GitHub releases (ADR 0011). Updates work from the first release that has the updater.
 
 ## Phase 2 — Linux
 - [ ] Spike: PipeWire camera node vs v4l2loopback. Check which apps see which (see [platforms/linux.md](platforms/linux.md)).

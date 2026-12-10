@@ -57,6 +57,8 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F11 | Show a "not connected" placeholder image in apps while the phone is away | 1 |
 | F12 | Turn on the phone camera only while an app is actually using the webcam | 1.x |
 | F13 | Live preview in the app window (opens the virtual camera like any app) | 1.x |
+| F17 | **Pause**: freeze the webcam on the last frame with the phone camera off; no blank flash when switching lens or quality | 1.x |
+| F18 | Check for app updates and install them with one click | 1.x |
 | F16 | **Screen view**: see and control the phone screen (bundled scrcpy), with an optional docked bar of phone buttons | 1.x |
 | F14 | Phone microphone as a virtual mic | out of scope for now |
 | F15 | **Recording mode**: user-started MP4 recording (no re-encode); the only feature that writes video to disk | 1 |
@@ -65,7 +67,7 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 - **Latency:** < 150 ms glass-to-glass over USB; < 250 ms over good Wi-Fi.
 - **Resource use:** < 10% CPU on a mid-range laptop at 1080p30 with hardware decoding.
 - **Reliability:** 1-hour call with no drops on USB; survives a brief Wi-Fi blip through auto-reconnect.
-- **Privacy:** no telemetry, no cloud. Video never leaves the local machine or network.
+- **Privacy:** no telemetry, no cloud. Video never leaves the local machine or network. The only request to the internet is the update check (a plain GET of the release's `latest.json`).
 - **Install:** one installer containing **everything**: adb, the companion APK and the camera component. The user installs **no other app** on the PC. Admin rights are needed once at install (to register the camera component), never at runtime.
 - **Disk:** streaming writes **no video to disk**. Only Recording mode (F15) does. Logs are capped at 5 MB.
 

@@ -85,3 +85,27 @@ export const showScreen = (serial: string, name: string, toolbar: boolean) =>
 export const hideScreen = (serial: string) => invoke<void>("hide_screen", { serial });
 export const pressButton = (serial: string, key: string) => invoke<void>("press_button", { serial, key });
 export const onWindowHidden = (f: () => void): Promise<UnlistenFn> => listen("window-hidden", () => f());
+
+// Pause: phone camera off, apps keep seeing the last frame.
+export const getPaused = () => invoke<boolean>("get_paused");
+export const setPaused = (paused: boolean) => invoke<void>("set_paused", { paused });
+export const onPaused = (f: (p: boolean) => void): Promise<UnlistenFn> =>
+  listen<boolean>("paused", (e) => f(e.payload));
+
+// Start with Windows (in the tray, connecting the phone).
+export const getAutostart = () => invoke<boolean>("get_autostart");
+export const setAutostart = (on: boolean) => invoke<void>("set_autostart", { on });
+
+// Updates from GitHub releases.
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+  /** False for the portable exe: Install opens the release page instead. */
+  can_install: boolean;
+}
+export const appVersion = () => invoke<string>("app_version");
+export const getUpdate = () => invoke<UpdateInfo | null>("get_update");
+export const checkUpdate = () => invoke<UpdateInfo | null>("check_update");
+export const installUpdate = () => invoke<void>("install_update");
+export const onUpdate = (f: (u: UpdateInfo | null) => void): Promise<UnlistenFn> =>
+  listen<UpdateInfo | null>("update", (e) => f(e.payload));

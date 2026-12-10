@@ -153,6 +153,8 @@ Rules:
 - Advertised formats: 1280×720 and 1920×1080 at 30 fps, NV12. Phone frames are scaled or letterboxed if they don't match.
 - **On demand ([ADR 0009](decisions/0009-camera-on-demand.md)):** the camera source reports `consumer_active`. `core` sends `StartVideo` when an app opens the webcam, and `StopVideo` 5 s after the last app closes it. Connected but unused, the phone camera and encoder are off. The status detail says which ("Ready" / "Camera on").
 - **Live settings:** lens (`SwitchCamera`), quality (`StartVideo` again) and rotation (desktop-side) change without reconnecting.
+- **No blank gaps:** `core` keeps the last frame it sent. If no new frame comes for 250 ms (during a lens switch or an encoder restart), it sends that frame again, so apps see a still picture instead of the placeholder. When the session ends, the frame is dropped and the placeholder returns.
+- **Pause:** a user flag in `core`, alongside the connection state (not a state itself), and not saved. While paused the phone camera is off (`StopVideo` right away, with no 5 s grace) and apps keep getting the held frame. It stays paused across reconnects until the user resumes. The Pause control is in the window and the tray.
 - Frames are rotated (Auto from the phone's sensor and orientation, or a fixed 0/90/180/270) and **letterboxed**, never stretched, into the size the app asked for.
 
 ## 6b. Recording mode
@@ -160,6 +162,10 @@ Rules:
 - Recording is a flag **alongside** the connection state, not a state itself. The tray shows a red dot while recording.
 - It is user-started only, and saves to the OS Videos folder as `PhoneCam_YYYY-MM-DD_HH-MM-SS.mp4`.
 - It auto-stops if free disk space drops below 1 GB or the connection is lost. The file is always finalized.
+
+## 6b2. Start at sign-in and updates (app shell)
+- **Start with Windows** (opt-in checkbox, `tauri-plugin-autostart`): adds a per-user sign-in entry that runs the app with `--hidden --connect`. The app then starts in the tray and connects if exactly one phone becomes ready within 60 s.
+- **Updates** ([ADR 0011](decisions/0011-app-updates-from-github-releases.md)): checks `latest.json` on the latest GitHub release. Installing happens only after the user clicks.
 
 ## 6c. What ships in the release
 Everything needed is inside the installer. Nothing else is installed on the PC ([ADR 0008](decisions/0008-self-contained-release-and-no-disk-writes.md)):
