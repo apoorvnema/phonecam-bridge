@@ -12,8 +12,8 @@ android {
         minSdk = 29 // Android 10 is the minimum supported version (mandatory).
         targetSdk = 35
         // Keep in sync with COMPANION_VERSION_CODE in crates/stream/src/session.rs.
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
     }
 
     buildTypes {
