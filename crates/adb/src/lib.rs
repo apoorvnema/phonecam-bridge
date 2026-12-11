@@ -8,9 +8,11 @@
 //! 2. the bundled copy next to the executable, or in `third_party/adb/`
 //! 3. `adb` on `PATH` (developer machines)
 
+pub mod files;
 pub mod track;
 pub mod wireless;
 
+pub use files::{Entry, EntryKind};
 pub use track::DeviceTracker;
 pub use wireless::{MdnsKind, MdnsService};
 
@@ -29,6 +31,9 @@ pub enum AdbError {
     Failed { args: String, message: String },
     #[error("the phone blocked installing the companion app ({0}). On Xiaomi/Oppo/Vivo, enable \"Install via USB\" in Developer options")]
     InstallBlocked(String),
+    /// A file action refused before running, with a message for the user.
+    #[error("{0}")]
+    Refused(String),
     #[error("unexpected adb output: {0}")]
     Parse(String),
 }

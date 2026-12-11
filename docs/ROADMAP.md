@@ -77,6 +77,7 @@ M1 results (2026-12-08, Android 10 test phone, USB): `phonecam-bridge --connect`
 - [x] Screen view (ADR 0010): "Show screen" per phone opens bundled scrcpy 5.0.1; docked phone-buttons bar (setting to hide it). Tested: scrcpy runs on the Android 10 phone over Wi-Fi with our adb. Docking and buttons need a by-eye check.
 - [x] On-demand camera: the phone camera runs only while an app uses the webcam (F12, [ADR 0009](decisions/0009-camera-on-demand.md)). Verified: on when an app opens the webcam, off 5 s after it closes.
 - [ ] Live preview in the window.
+- [x] Phone files (ADR 0013): Files window per phone (device list, 🗂 on the phone-buttons bar): browse, Copy/Move to PC, Upload files/folder and drag-in, Cut/Copy/Paste, Rename, New folder, Delete. ✅ 2026-12-12: listing, push, pull, paste (copy and move), rename, new folder and delete checked live on the Android 10 test phone over Wi-Fi (names with quotes and `$(…)`, no-overwrite names); the window browses the phone in the running app. The file pickers and drag-in need a by-hand check.
 - [x] Pause camera: the phone camera turns off and apps keep the last frame (window + tray). Lens switches and quality changes now repeat the last frame instead of flashing the placeholder. Unit-tested; needs a by-eye check in a video app.
 - [x] Start with Windows (opt-in; tray, auto-connect) and app updates from GitHub releases (ADR 0011). Updates work from the first release that has the updater.
 

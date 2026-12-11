@@ -32,7 +32,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const TOOLBAR_WIDTH: f64 = 40.0;
-const TOOLBAR_HEIGHT: f64 = 412.0;
+const TOOLBAR_HEIGHT: f64 = 447.0;
 /// How long a stopped screen recording may take to finish its file before it is killed.
 const RECORD_STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long scrcpy may take to close after its window is asked to, before Ctrl+C is tried.

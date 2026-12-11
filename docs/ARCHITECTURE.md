@@ -59,6 +59,7 @@ flowchart LR
 - **Wireless discovery (Android 11+):** browses mDNS for `_adb-tls-connect._tcp` (ready to connect) and `_adb-tls-pairing._tcp` (waiting for pairing).
 - **Wi-Fi mode (Android 10, or fallback):** `enable_tcpip(serial)` over USB, then remembered-IP probing, manual entry, and an opt-in subnet scan. See [ADR 0007](decisions/0007-wifi-on-android-10.md).
 - **Actions:** `pair(host:port, code)`, `connect(host:port)`, `install(apk)`, `forward(local, remote)`, `shell(cmd)`.
+- **Files** (`files.rs`, [ADR 0013](decisions/0013-phone-files-over-adb.md)): `list_dir` (toybox `ls -lAL`), `pull`, `push`, `paste` (`cp -r` / `mv`), `rename`, `make_dir`, `remove`. Phone paths are shell-quoted; nothing is overwritten (` (2)` names). Transfers report bytes by measuring the copy as it grows (`remote_size`, `local_size`).
 - Exposes a single `DeviceEvent` stream to `core`. Callers never parse adb text output; this crate does.
 
 ### 3.2 `crates/stream` — getting frames
@@ -100,6 +101,7 @@ trait VirtualCamera {
 - **UI** (`app/ui`, Svelte + TypeScript): device list, Pair / Connect buttons, camera options, status.
 - Rust commands (`connect`, `disconnect`, `pair`, `set_camera` …) forward to `core`. A `status` event stream comes back.
 - Closing the window **hides** it; only *Quit* exits. Quitting stops the session and removes the virtual camera.
+- Other windows are the same page with a query: the phone-buttons bar (`?toolbar=<serial>`) and a phone's **Files** window (`?files=<serial>`, `app/src-tauri/src/files.rs`), which calls `crates/adb` directly: files don't involve the camera session.
 
 ## 4. Data flow and threads
 ```

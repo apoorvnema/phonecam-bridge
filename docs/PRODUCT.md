@@ -34,6 +34,10 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 2. While recording, the tray icon shows a red dot. Photos and screenshots are saved as `.png` to Pictures, videos as `.mp4` to Videos. Both folders can be changed under **Saving** in the window.
 3. **Stop recording** finishes the file. Nothing is captured on its own. *Show last capture* opens the folder.
 
+### 3b. Phone files (optional)
+1. With the phone ready (USB or Wi-Fi), the user clicks **Files** in the device list, or 🗂 on the phone-buttons bar.
+2. The Files window shows the phone's storage. **Copy to PC** / **Move to PC** save the selection in a PC folder the user picks; **Upload** (or dragging files in from Explorer) copies PC files into the folder on show. Cut, Copy, Paste, Rename, New folder and Delete work on the phone. Nothing is overwritten; Delete asks first.
+
 ### 4. Background use
 - Closing the window hides it to the tray; the camera keeps working.
 - The tray icon and tooltip always show the current status.
@@ -61,6 +65,7 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F18 | Check for app updates and install them with one click | 1.x |
 | F16 | **Screen view**: see and control the phone screen (bundled scrcpy), with an optional docked bar of phone buttons | 1.x |
 | F14 | Phone microphone as a virtual mic | out of scope for now |
+| F19 | **Phone files**: browse the phone's storage; copy or move files to the PC, copy PC files to the phone, and copy, move, rename, delete on the phone, over adb ([ADR 0013](decisions/0013-phone-files-over-adb.md)) | 1.x |
 | F15 | **Photos and recording**: user-started camera photo/MP4 and phone-screen screenshot/MP4; the only features that write video or pictures to disk ([ADR 0012](decisions/0012-captures-camera-and-screen.md)) | 1 |
 
 ## Non-functional requirements

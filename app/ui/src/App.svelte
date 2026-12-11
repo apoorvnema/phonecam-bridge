@@ -368,6 +368,14 @@
                   onclick={() => showScreen(d)}
                 >{busy === `screen:${d.serial}` ? "Opening screen…" : "Show screen"}</button>
               {/if}
+              {#if d.state === "ready"}
+                <button
+                  class="link"
+                  disabled={busy !== null}
+                  title="Browse the phone's files: copy them to the PC, copy files to the phone, move, rename, delete"
+                  onclick={() => run(`files:${d.serial}`, () => api.openFiles(d.serial, d.model ?? "Android phone"))}
+                >Files</button>
+              {/if}
               {#if d.state === "ready" && !d.serial.endsWith(":5555")}
                 <button
                   class="link"

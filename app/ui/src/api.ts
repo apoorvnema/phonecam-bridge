@@ -161,3 +161,43 @@ export const resetCaptureFolder = (which: CaptureFolder) =>
 export const openCaptureFolder = (which: CaptureFolder) => invoke<void>("open_capture_folder", { which });
 /** The last capture, selected in its folder (or the screenshots folder if none yet). */
 export const openCaptures = () => invoke<void>("open_captures");
+
+// Files on the phone (the Files window, one per phone; ADR 0013).
+export interface PhoneEntry {
+  name: string;
+  kind: "dir" | "file" | "other";
+  size: number;
+  /** "YYYY-MM-DD HH:MM", phone time */
+  modified: string;
+}
+export interface FilesProgress {
+  serial: string;
+  /** Items finished, of `total`; `name` is the one copying. */
+  done: number;
+  total: number;
+  name: string;
+  /** Bytes copied of `total_bytes` over all items (`total_bytes` 0: not measured). */
+  bytes: number;
+  total_bytes: number;
+}
+/** Opens the phone's Files window; without `name` the phone's model is used. */
+export const openFiles = (serial: string, name?: string) =>
+  invoke<void>("open_files", { serial, name: name ?? null });
+export const filesHome = () => invoke<string>("files_home");
+export const filesList = (serial: string, dir: string) => invoke<PhoneEntry[]>("files_list", { serial, dir });
+/** Copies (or with `cut`, moves) to a PC folder the user picks; returns the new PC paths. */
+export const filesDownload = (serial: string, paths: string[], cut: boolean) =>
+  invoke<string[]>("files_download", { serial, paths, cut });
+/** Copies PC files into `dir`: the dropped `paths`, or ones the user picks. Returns the count. */
+export const filesUpload = (serial: string, dir: string, paths: string[] | null, folder: boolean) =>
+  invoke<number>("files_upload", { serial, dir, paths, folder });
+export const filesDelete = (serial: string, paths: string[]) => invoke<void>("files_delete", { serial, paths });
+export const filesPaste = (serial: string, paths: string[], dir: string, cut: boolean) =>
+  invoke<void>("files_paste", { serial, paths, dir, cut });
+export const filesRename = (serial: string, path: string, name: string) =>
+  invoke<string>("files_rename", { serial, path, name });
+export const filesMkdir = (serial: string, dir: string, name: string) =>
+  invoke<string>("files_mkdir", { serial, dir, name });
+export const filesReveal = (path: string) => invoke<void>("files_reveal", { path });
+export const onFilesProgress = (f: (p: FilesProgress) => void): Promise<UnlistenFn> =>
+  listen<FilesProgress>("files-progress", (e) => f(e.payload));

@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod captures;
+mod files;
 #[cfg(all(windows, feature = "portable"))]
 mod portable;
 mod screen;
@@ -441,11 +442,22 @@ fn main() {
             get_update,
             check_update,
             install_update,
-            app_version
+            app_version,
+            files::open_files,
+            files::files_home,
+            files::files_list,
+            files::files_download,
+            files::files_upload,
+            files::files_delete,
+            files::files_paste,
+            files::files_rename,
+            files::files_mkdir,
+            files::files_reveal
         ])
         .setup(|app| {
             app.manage(captures::Folders::load(app.handle()));
-            let (core, screens) = build_controller(app.handle());
+            let (core, screens, adb) = build_controller(app.handle());
+            app.manage(files::Files::new(adb));
             let core = Arc::new(core);
             #[cfg(windows)]
             allow_camera_preview(app.handle());
@@ -632,7 +644,7 @@ fn auto_connect(core: &Controller) {
     }
 }
 
-fn build_controller(app: &AppHandle) -> (Controller, screen::Screens) {
+fn build_controller(app: &AppHandle) -> (Controller, screen::Screens, Adb) {
     // The portable exe carries its resources inside and unpacks them; otherwise they sit next to
     // the exe (installer layout).
     #[cfg(all(windows, feature = "portable"))]
@@ -688,6 +700,7 @@ fn build_controller(app: &AppHandle) -> (Controller, screen::Screens) {
         .app_config_dir()
         .ok()
         .map(|d| d.join("settings.json"));
+    let files_adb = adb.clone();
     let core = Controller::new(
         CoreConfig {
             adb,
@@ -696,7 +709,7 @@ fn build_controller(app: &AppHandle) -> (Controller, screen::Screens) {
         },
         camera,
     );
-    (core, screens)
+    (core, screens, files_adb)
 }
 
 /// The camera preview in the main window uses getUserMedia. Allow it for our own window

@@ -89,6 +89,11 @@
     aria-label="Open captures folder"
     onclick={() => api.openCaptures().catch((e) => (error = String(e)))}
   >📁</button>
+  <button
+    title="Browse the phone's files: copy to and from the PC"
+    aria-label="Phone files"
+    onclick={() => api.openFiles(serial).catch((e) => (error = String(e)))}
+  >🗂</button>
   <button class="close" title="Close the screen view" aria-label="Close" onclick={() => api.hideScreen(serial)}>✕</button>
 </div>
 

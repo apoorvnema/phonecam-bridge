@@ -212,19 +212,54 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
 /// Asks the user for a folder (Windows' own folder picker, over `owner`). `None`: cancelled.
 #[cfg(windows)]
 pub fn pick_folder(owner: Option<isize>, start: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    Ok(pick(owner, start, Pick::Folder)?.into_iter().next())
+}
+
+#[cfg(not(windows))]
+pub fn pick_folder(
+    _owner: Option<isize>,
+    _start: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    Err("Choosing a folder isn't available on this system yet.".into())
+}
+
+/// What the system file dialog picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Folder,
+    Files,
+}
+
+/// Shows the system Open dialog; an empty list means the user cancelled.
+#[cfg(windows)]
+pub fn pick(
+    owner: Option<isize>,
+    start: Option<&Path>,
+    what: Pick,
+) -> Result<Vec<PathBuf>, String> {
     let start = start.map(Path::to_path_buf);
     // The dialog needs a single-threaded COM apartment: give it its own thread.
-    std::thread::spawn(move || unsafe { pick_folder_sta(owner, start.as_deref()) })
+    std::thread::spawn(move || unsafe { pick_sta(owner, start.as_deref(), what) })
         .join()
-        .map_err(|_| "The folder picker failed.".to_owned())?
-        .map_err(|e| format!("The folder picker failed: {e}"))
+        .map_err(|_| "The file picker failed.".to_owned())?
+        .map_err(|e| format!("The file picker failed: {e}"))
+}
+
+#[cfg(not(windows))]
+pub fn pick(
+    _owner: Option<isize>,
+    _start: Option<&Path>,
+    _what: Pick,
+) -> Result<Vec<PathBuf>, String> {
+    Err("Choosing files isn't available on this system yet.".into())
 }
 
 #[cfg(windows)]
-unsafe fn pick_folder_sta(
+unsafe fn pick_sta(
     owner: Option<isize>,
     start: Option<&Path>,
-) -> windows::core::Result<Option<PathBuf>> {
+    what: Pick,
+) -> windows::core::Result<Vec<PathBuf>> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
@@ -234,12 +269,16 @@ unsafe fn pick_folder_sta(
     };
     use windows::Win32::UI::Shell::{
         FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
-        FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
 
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-    dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+    let kind = match what {
+        Pick::Folder => FOS_PICKFOLDERS,
+        Pick::Files => FOS_ALLOWMULTISELECT,
+    };
+    dialog.SetOptions(dialog.GetOptions()? | kind | FOS_FORCEFILESYSTEM)?;
     if let Some(dir) = start.filter(|d| d.is_dir()) {
         let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
         if let Ok(item) =
@@ -250,21 +289,17 @@ unsafe fn pick_folder_sta(
     }
     match dialog.Show(owner.map(|h| HWND(h as *mut _))) {
         Ok(()) => {}
-        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(Vec::new()),
         Err(e) => return Err(e),
     }
-    let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-    let path = PathBuf::from(name.to_string()?);
-    CoTaskMemFree(Some(name.0 as *const _));
-    Ok(Some(path))
-}
-
-#[cfg(not(windows))]
-pub fn pick_folder(
-    _owner: Option<isize>,
-    _start: Option<&Path>,
-) -> Result<Option<PathBuf>, String> {
-    Err("Choosing a folder isn't available on this system yet.".into())
+    let items = dialog.GetResults()?;
+    let mut paths = Vec::new();
+    for i in 0..items.GetCount()? {
+        let name = items.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        paths.push(PathBuf::from(name.to_string()?));
+        CoTaskMemFree(Some(name.0 as *const _));
+    }
+    Ok(paths)
 }
 
 /// Opens the folder with the file selected.

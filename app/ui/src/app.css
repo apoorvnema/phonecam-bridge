@@ -41,3 +41,4 @@ select {
   background: var(--card);
   color: var(--text);
 }
+body.files { overflow: hidden; }
