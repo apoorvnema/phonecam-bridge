@@ -287,11 +287,14 @@ async fn show_screen(
     serial: String,
     name: String,
     toolbar: bool,
+    options: screen::ViewOptions,
 ) -> Result<(), String> {
     let screens = state.screens.clone();
-    tauri::async_runtime::spawn_blocking(move || screens.show(&app, &serial, &name, toolbar))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        screens.show(&app, &serial, &name, toolbar, options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Closes the screen view; waits for a screen recording to finish its file first.
@@ -344,6 +347,24 @@ async fn set_screen_recording(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn screen_options(state: State<'_, AppState>, serial: String) -> Option<screen::ViewOptions> {
+    state.screens.options(&serial)
+}
+
+/// Switches the phone's screen off or on, or the view's always-on-top, while it is open.
+#[tauri::command]
+async fn set_screen_options(
+    state: State<'_, AppState>,
+    serial: String,
+    options: screen::ViewOptions,
+) -> Result<(), String> {
+    let screens = state.screens.clone();
+    tauri::async_runtime::spawn_blocking(move || screens.set_options(&serial, options))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -426,6 +447,8 @@ fn main() {
             screen_screenshot,
             screen_recording,
             set_screen_recording,
+            screen_options,
+            set_screen_options,
             take_photo,
             get_recording,
             set_recording,

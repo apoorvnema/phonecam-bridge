@@ -63,7 +63,7 @@ A small desktop app that lives in the system tray. It finds your Android phone (
 | F13 | Live preview in the app window (opens the virtual camera like any app) | 1.x |
 | F17 | **Pause**: freeze the webcam on the last frame with the phone camera off; no blank flash when switching lens or quality | 1.x |
 | F18 | Check for app updates and install them with one click | 1.x |
-| F16 | **Screen view**: see and control the phone screen (bundled scrcpy), with an optional docked bar of phone buttons | 1.x |
+| F16 | **Screen view**: see and control the phone screen (bundled scrcpy), with an optional docked bar of phone buttons; optionally with the phone's own screen off, and kept on top of other windows | 1.x |
 | F14 | Phone microphone as a virtual mic | out of scope for now |
 | F19 | **Phone files**: browse the phone's storage; copy or move files to the PC, copy PC files to the phone, and copy, move, rename, delete on the phone, over adb ([ADR 0013](decisions/0013-phone-files-over-adb.md)) | 1.x |
 | F15 | **Photos and recording**: user-started camera photo/MP4 and phone-screen screenshot/MP4; the only features that write video or pictures to disk ([ADR 0012](decisions/0012-captures-camera-and-screen.md)) | 1 |

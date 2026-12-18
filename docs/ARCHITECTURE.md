@@ -177,6 +177,7 @@ the desktop app, `adb` (pinned), the companion APK, the virtual camera component
 
 ## 6d. Screen view and camera preview
 - **Show screen** (app shell, `app/src-tauri/src/screen.rs`): runs bundled scrcpy for one phone with `ADB` set to our adb, plus an optional phone-buttons window docked to the scrcpy window. Not part of the connection state machine: it works for any listed phone, connected or not.
+- **View options** (`ViewOptions`): *phone screen off* (`--turn-screen-off --stay-awake`; scrcpy's helper on the phone restores the screen and the stay-awake setting when the view ends, even if it is killed) and *always on top* (`--always-on-top`). The window's settings choose them for new views and switch open ones; 📴 and 📌 on the phone-buttons bar switch them too, and the settings follow. On top switches at once (`SetWindowPos`, the toolbar follows); screen off reopens the view in place, so it is refused while the screen is recording.
 - **Preview camera** (UI): opens the "PhoneCam Bridge" camera with getUserMedia, exactly as another app would, so it also wakes the phone camera (on demand). It closes when the window is hidden.
 
 ## 7. Errors users will hit (and what we say)

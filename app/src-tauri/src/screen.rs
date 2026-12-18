@@ -32,7 +32,7 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const TOOLBAR_WIDTH: f64 = 40.0;
-const TOOLBAR_HEIGHT: f64 = 447.0;
+const TOOLBAR_HEIGHT: f64 = 524.0;
 /// How long a stopped screen recording may take to finish its file before it is killed.
 const RECORD_STOP_WAIT: Duration = Duration::from_secs(10);
 /// How long scrcpy may take to close after its window is asked to, before Ctrl+C is tried.
@@ -61,7 +61,25 @@ struct Placement {
 enum Request {
     StartRecording(PathBuf),
     StopRecording,
+    SetOptions(ViewOptions),
     Close,
+}
+
+/// How a screen view runs; chosen in the window, switched from the phone-buttons bar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ViewOptions {
+    /// The phone's own screen stays dark while it is shown on the PC (scrcpy turns it back on
+    /// when the view closes).
+    pub screen_off: bool,
+    /// The view stays above other windows.
+    pub on_top: bool,
+}
+
+/// Sent to the toolbar as the `screen-options` event.
+#[derive(Debug, Clone, Serialize)]
+struct ScreenOptions {
+    serial: String,
+    options: ViewOptions,
 }
 
 type Reply = mpsc::SyncSender<Result<(), String>>;
@@ -72,6 +90,7 @@ struct View {
     title: String,
     /// The file being recorded into.
     recording: Option<PathBuf>,
+    options: ViewOptions,
     requests: Sender<(Request, Reply)>,
 }
 
@@ -108,6 +127,7 @@ impl Screens {
         serial: &str,
         name: &str,
         toolbar: bool,
+        options: ViewOptions,
     ) -> Result<(), String> {
         let exe = self.exe()?;
         {
@@ -121,7 +141,8 @@ impl Screens {
         }
 
         let title = format!("{name} - PhoneCam Bridge");
-        let child = self.spawn(exe, &view_args(serial, &title, None, None), "screen view")?;
+        let args = view_args(serial, &title, None, None, options);
+        let child = self.spawn(exe, &args, "screen view")?;
         let (requests, inbox) = mpsc::channel();
         self.running.lock().unwrap().insert(
             serial.to_owned(),
@@ -129,6 +150,7 @@ impl Screens {
                 child,
                 title,
                 recording: None,
+                options,
                 requests,
             },
         );
@@ -235,6 +257,17 @@ impl Screens {
         self.request(serial, Request::StopRecording)
     }
 
+    /// The options of the phone's open screen view.
+    pub fn options(&self, serial: &str) -> Option<ViewOptions> {
+        self.running.lock().unwrap().get(serial).map(|v| v.options)
+    }
+
+    /// Changes how the open screen view runs (the `screen-options` event follows). Keeping it on
+    /// top switches at once; turning the phone's screen off or on reopens the view in place.
+    pub fn set_options(&self, serial: &str, options: ViewOptions) -> Result<(), String> {
+        self.request(serial, Request::SetOptions(options))
+    }
+
     /// Closes the screen view of one phone, finishing its recording first.
     pub fn hide(&self, serial: &str) {
         let _ = self.request(serial, Request::Close);
@@ -315,11 +348,11 @@ impl Screens {
                     // Window closed or phone gone: scrcpy finished its recording itself.
                     break running.remove(serial).and_then(|v| v.recording);
                 }
-                v.child.id()
+                (v.child.id(), v.options.on_top)
             };
             #[cfg(windows)]
             if let Some(t) = &toolbar {
-                dock.update(pid, t);
+                dock.update(pid.0, pid.1, t);
             }
             #[cfg(not(windows))]
             let _ = pid;
@@ -334,12 +367,51 @@ impl Screens {
     }
 
     fn handle(&self, app: &AppHandle, serial: &str, request: Request) -> Result<(), String> {
-        let (pid, title, recording) = {
+        let (pid, title, recording, options) = {
             let running = self.running.lock().unwrap();
             let v = running.get(serial).ok_or("The screen view closed.")?;
-            (v.child.id(), v.title.clone(), v.recording.clone())
+            (
+                v.child.id(),
+                v.title.clone(),
+                v.recording.clone(),
+                v.options,
+            )
         };
         match request {
+            Request::SetOptions(new) if new == options => Ok(()),
+            Request::SetOptions(new) => {
+                if new.screen_off != options.screen_off && recording.is_some() {
+                    return Err(
+                        "Stop the screen recording first: turning the phone's screen off or on reopens the view."
+                            .into(),
+                    );
+                }
+                let at = placement_of(pid);
+                if let Some(v) = self.running.lock().unwrap().get_mut(serial) {
+                    v.options = new;
+                }
+                let done = if new.screen_off != options.screen_off {
+                    self.end_view(serial, false);
+                    self.reopen(serial, &title, None, at)
+                } else {
+                    set_topmost(pid, new.on_top);
+                    Ok(())
+                };
+                if done.is_err() {
+                    if let Some(v) = self.running.lock().unwrap().get_mut(serial) {
+                        v.options = options;
+                    }
+                }
+                let now = self.options(serial).unwrap_or(options);
+                let _ = app.emit(
+                    "screen-options",
+                    ScreenOptions {
+                        serial: serial.to_owned(),
+                        options: now,
+                    },
+                );
+                done
+            }
             Request::StartRecording(_) if recording.is_some() => Ok(()),
             Request::StartRecording(file) => {
                 let at = placement_of(pid);
@@ -451,7 +523,9 @@ impl Screens {
         } else {
             "screen view"
         };
-        let child = self.spawn(self.exe()?, &view_args(serial, title, file, at), what)?;
+        let options = self.options(serial).unwrap_or_default();
+        let args = view_args(serial, title, file, at, options);
+        let child = self.spawn(self.exe()?, &args, what)?;
         let mut running = self.running.lock().unwrap();
         let v = running.get_mut(serial).ok_or("The screen view closed.")?;
         v.child = child;
@@ -466,10 +540,19 @@ fn view_args(
     title: &str,
     record: Option<&Path>,
     at: Option<Placement>,
+    options: ViewOptions,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-s", serial, "--window-title", title]
         .map(String::from)
         .to_vec();
+    if options.screen_off {
+        // Kept awake too, or the phone may lock itself while its screen is dark.
+        args.push("--turn-screen-off".into());
+        args.push("--stay-awake".into());
+    }
+    if options.on_top {
+        args.push("--always-on-top".into());
+    }
     match record {
         // Record the phone's sound (Android 11+) without playing it on the PC.
         Some(file) => {
@@ -620,6 +703,8 @@ struct Dock {
     scrcpy: Option<isize>,
     owned: bool,
     last: Option<(i32, i32, bool)>,
+    /// Whether the toolbar was last made topmost, matching the view.
+    on_top: Option<bool>,
 }
 
 #[cfg(windows)]
@@ -639,7 +724,7 @@ impl Dock {
         *self = Self::default();
     }
 
-    fn update(&mut self, pid: u32, toolbar: &tauri::WebviewWindow) {
+    fn update(&mut self, pid: u32, on_top: bool, toolbar: &tauri::WebviewWindow) {
         use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::UI::WindowsAndMessaging::{
             GetWindowRect, IsIconic, IsWindow, IsWindowVisible, SetWindowLongPtrW, GWLP_HWNDPARENT,
@@ -662,6 +747,14 @@ impl Dock {
                     SetWindowLongPtrW(HWND(t.0), GWLP_HWNDPARENT, h);
                 }
                 self.owned = true;
+                self.on_top = None;
+            }
+        }
+        // The toolbar follows the view above other windows, or not.
+        if self.owned && self.on_top != Some(on_top) {
+            if let Ok(t) = toolbar.hwnd() {
+                set_window_topmost(HWND(t.0), on_top);
+                self.on_top = Some(on_top);
             }
         }
         let mut r = RECT::default();
@@ -754,6 +847,36 @@ fn placement_of(_pid: u32) -> Option<Placement> {
     None
 }
 
+/// Keeps scrcpy's window above other windows, or lets it go back among them.
+#[cfg(windows)]
+fn set_topmost(pid: u32, on: bool) {
+    if let Some(h) = main_window_of(pid) {
+        set_window_topmost(windows::Win32::Foundation::HWND(h as *mut _), on);
+    }
+}
+
+#[cfg(windows)]
+fn set_window_topmost(h: windows::Win32::Foundation::HWND, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe {
+        let _ = SetWindowPos(
+            h,
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn set_topmost(_pid: u32, _on: bool) {}
+
 /// The visible, titled top-level window that belongs to process `pid`.
 #[cfg(windows)]
 fn main_window_of(pid: u32) -> Option<isize> {
@@ -797,7 +920,13 @@ mod tests {
 
     #[test]
     fn view_args_record_in_place() {
-        let plain = view_args("abc", "Phone - PhoneCam Bridge", None, None);
+        let plain = view_args(
+            "abc",
+            "Phone - PhoneCam Bridge",
+            None,
+            None,
+            ViewOptions::default(),
+        );
         assert_eq!(
             plain,
             [
@@ -814,7 +943,13 @@ mod tests {
             width: 300,
             height: 600,
         };
-        let rec = view_args("abc", "t", Some(Path::new("C:/v/a b.mp4")), Some(at));
+        let rec = view_args(
+            "abc",
+            "t",
+            Some(Path::new("C:/v/a b.mp4")),
+            Some(at),
+            ViewOptions::default(),
+        );
         assert!(rec.contains(&"--record=C:/v/a b.mp4".to_owned()));
         assert!(rec.contains(&"--no-audio-playback".to_owned()));
         assert!(!rec.contains(&"--no-audio".to_owned()));
@@ -824,6 +959,22 @@ mod tests {
             "--window-width=300".to_owned(),
             "--window-height=600".to_owned(),
         ]));
+    }
+
+    #[test]
+    fn view_args_options() {
+        let both = ViewOptions {
+            screen_off: true,
+            on_top: true,
+        };
+        let args = view_args("abc", "t", None, None, both);
+        for flag in ["--turn-screen-off", "--stay-awake", "--always-on-top"] {
+            assert!(args.contains(&flag.to_owned()), "{flag}");
+        }
+        let plain = view_args("abc", "t", None, None, ViewOptions::default());
+        assert!(!plain
+            .iter()
+            .any(|a| a == "--turn-screen-off" || a == "--always-on-top"));
     }
 
     #[test]

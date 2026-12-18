@@ -7,6 +7,20 @@
   let recording = $state(false);
   let busy = $state<"shot" | "record" | null>(null);
   let saved = $state(false); // brief ✓ after a screenshot
+  let options = $state<api.ViewOptions>({ screen_off: false, on_top: false });
+  let switching = $state(false);
+
+  async function toggle(key: keyof api.ViewOptions) {
+    switching = true;
+    error = "";
+    try {
+      await api.setScreenOptions(serial, { ...options, [key]: !options[key] });
+    } catch (e) {
+      error = String(e);
+    } finally {
+      switching = false;
+    }
+  }
 
   const buttons: { key: string; label: string; icon: string }[] = [
     { key: "power", label: "Power", icon: "⏻" },
@@ -55,10 +69,16 @@
 
   onMount(() => {
     api.screenRecording(serial).then((r) => (recording = r));
-    const off = api.onScreenRecording((s, r) => {
-      if (s === serial) recording = r;
-    });
-    return () => off.then((f) => f());
+    api.screenOptions(serial).then((o) => o && (options = o));
+    const off = [
+      api.onScreenRecording((s, r) => {
+        if (s === serial) recording = r;
+      }),
+      api.onScreenOptions((s, o) => {
+        if (s === serial) options = o;
+      }),
+    ];
+    return () => off.forEach((p) => p.then((f) => f()));
   });
 </script>
 
@@ -66,6 +86,27 @@
   {#each buttons as b (b.key)}
     <button title={b.label} aria-label={b.label} onclick={() => press(b.key)}>{b.icon}</button>
   {/each}
+  <span class="divider"></span>
+  <button
+    class="toggle"
+    class:on={options.screen_off}
+    title={options.screen_off
+      ? "Turn the phone's own screen back on (the view reopens in place)"
+      : "Turn the phone's own screen off while it's shown here (the view reopens in place)"}
+    aria-label="Phone screen off"
+    aria-pressed={options.screen_off}
+    disabled={switching || busy !== null}
+    onclick={() => toggle("screen_off")}
+  >{switching ? "…" : "📴"}</button>
+  <button
+    class="toggle"
+    class:on={options.on_top}
+    title={options.on_top ? "Stop keeping the screen view on top" : "Keep the screen view on top of other windows"}
+    aria-label="Always on top"
+    aria-pressed={options.on_top}
+    disabled={switching}
+    onclick={() => toggle("on_top")}
+  >📌</button>
   <span class="divider"></span>
   <button
     title="Take a screenshot"
@@ -110,6 +151,7 @@
   button:hover { background: #3c4043; }
   button:disabled { cursor: default; opacity: 0.7; }
   .divider { width: 22px; height: 1px; margin: 2px 0; background: #3c4043; flex: none; }
+  .toggle.on { background: #3c4043; box-shadow: inset 0 0 0 1px #8ab4f8; }
   .record { color: #ef4444; }
   .record.on { background: #ef4444; color: #fff; animation: pulse 1.6s infinite; }
   .record.on:hover { background: #dc2626; }

@@ -32,6 +32,24 @@
   let screenOk = $state(false);
   let screenButtons = $state(localStorage.getItem("pcb.screenButtons") !== "off");
   $effect(() => localStorage.setItem("pcb.screenButtons", screenButtons ? "on" : "off"));
+  // How the screen view opens; the phone-buttons bar switches them while it is open.
+  let screenOff = $state(localStorage.getItem("pcb.screenOff") === "on");
+  $effect(() => localStorage.setItem("pcb.screenOff", screenOff ? "on" : "off"));
+  let screenOnTop = $state(localStorage.getItem("pcb.screenOnTop") === "on");
+  $effect(() => localStorage.setItem("pcb.screenOnTop", screenOnTop ? "on" : "off"));
+
+  /** A setting changed: open screen views switch to it now. */
+  async function applyViewOption(key: keyof api.ViewOptions, on: boolean) {
+    for (const d of devices) {
+      const open = await api.screenOptions(d.serial).catch(() => null);
+      if (!open || open[key] === on) continue;
+      try {
+        await api.setScreenOptions(d.serial, { ...open, [key]: on });
+      } catch (e) {
+        say(String(e), true);
+      }
+    }
+  }
 
   let paused = $state(false);
 
@@ -124,7 +142,7 @@
   }
 
   async function showScreen(d: DeviceInfo) {
-    await run(`screen:${d.serial}`, () => api.showScreen(d.serial, d.model ?? "Android phone", screenButtons));
+    await run(`screen:${d.serial}`, () => api.showScreen(d.serial, d.model ?? "Android phone", screenButtons, { screen_off: screenOff, on_top: screenOnTop }));
   }
 
   const idle = $derived(canConnect(status.state));
@@ -202,6 +220,11 @@
         notice = { text: `Saved ${c.what}: ${fileName(c.file)}`, error: false, reveal: true };
       }),
       api.onNotice((text) => say(text, true)),
+      // The buttons next to the screen view switch these too; keep the settings in step.
+      api.onScreenOptions((_, o) => {
+        screenOff = o.screen_off;
+        screenOnTop = o.on_top;
+      }),
       api.onPaused((p) => (paused = p)),
       api.onUpdate((u) => (available = u)),
       api.onWindowHidden(stopPreview),
@@ -425,6 +448,15 @@
         <input type="checkbox" bind:checked={screenButtons} />
         Show phone buttons (Back, Home, Recents, Power, Volume) next to the screen view
       </label>
+      <label class="check small" title="The phone stays awake and is still controlled from the PC; its screen comes back when the view closes, or press its Power button">
+        <input type="checkbox" bind:checked={screenOff} onchange={() => applyViewOption("screen_off", screenOff)} />
+        Turn the phone's own screen off while it's shown on the PC
+      </label>
+      <label class="check small">
+        <input type="checkbox" bind:checked={screenOnTop} onchange={() => applyViewOption("on_top", screenOnTop)} />
+        Keep the screen view on top of other windows
+      </label>
+      <p class="muted small">They also switch an open screen view (as do 📴 and 📌 next to it); turning the phone's screen off or on reopens the view in place.</p>
     {/if}
   </section>
 

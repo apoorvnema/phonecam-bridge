@@ -80,8 +80,22 @@ export const LABELS: Record<ConnectionState, string> = {
 export const canConnect = (s: ConnectionState) =>
   s === "not_connected" || s === "disconnected" || s === "error";
 export const screenAvailable = () => invoke<boolean>("screen_available");
-export const showScreen = (serial: string, name: string, toolbar: boolean) =>
-  invoke<void>("show_screen", { serial, name, toolbar });
+/** How a screen view runs. */
+export interface ViewOptions {
+  /** The phone's own screen stays dark while it is shown on the PC. */
+  screen_off: boolean;
+  /** The view stays above other windows. */
+  on_top: boolean;
+}
+export const showScreen = (serial: string, name: string, toolbar: boolean, options: ViewOptions) =>
+  invoke<void>("show_screen", { serial, name, toolbar, options });
+/** The open view's options (null if it isn't open). */
+export const screenOptions = (serial: string) => invoke<ViewOptions | null>("screen_options", { serial });
+/** Switches them while the view is open; turning the phone's screen off or on reopens the view. */
+export const setScreenOptions = (serial: string, options: ViewOptions) =>
+  invoke<void>("set_screen_options", { serial, options });
+export const onScreenOptions = (f: (serial: string, options: ViewOptions) => void): Promise<UnlistenFn> =>
+  listen<{ serial: string; options: ViewOptions }>("screen-options", (e) => f(e.payload.serial, e.payload.options));
 export const hideScreen = (serial: string) => invoke<void>("hide_screen", { serial });
 export const pressButton = (serial: string, key: string) => invoke<void>("press_button", { serial, key });
 export const onWindowHidden = (f: () => void): Promise<UnlistenFn> => listen("window-hidden", () => f());
